@@ -2555,7 +2555,13 @@ QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
 
 QmlMainWindow::~QmlMainWindow()
 {
-    Q_ASSERT(!placebo_swapchain);
+    // Tray exit can end the event loop without a Close or unexpose event.
+    if (placebo_swapchain) {
+        if (quick_render->thread() == QThread::currentThread())
+            destroySwapchain();
+        else
+            QMetaObject::invokeMethod(quick_render, std::bind(&QmlMainWindow::destroySwapchain, this), Qt::BlockingQueuedConnection);
+    }
 
     // A normal exit isn't a crash, whether or not Vulkan showed a frame or the queued clear ran
     if (settings && render_backend == RenderBackend::Vulkan) {
@@ -2922,8 +2928,12 @@ void QmlMainWindow::show()
             setGeometry(settings->GetGeometry());
             showNormal();
         }
-        else
+        else if (settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED) {
+            resize(screen_size.boundedTo(QSize(960, 600)));
+            showNormal();
+        } else {
             showMaximized();
+        }
         setWindowAdjustable(true);
     }
 }
@@ -5271,7 +5281,7 @@ renderer_backend_ready:
             quick_need_render.storeRelaxed(1);
             setStreamMaxFPS(60);
             setStreamWindowAdjustable(false);
-            if(isVisible() && qEnvironmentVariable("XDG_CURRENT_DESKTOP") != "gamescope")
+            if(isVisible() && !(this->settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED) && qEnvironmentVariable("XDG_CURRENT_DESKTOP") != "gamescope")
             {
                 if(!this->settings->GetGeometry().isEmpty())
                 {
@@ -7728,7 +7738,7 @@ bool QmlMainWindow::event(QEvent *event)
         QGuiApplication::sendEvent(quick_window, event);
         break;
     case QEvent::MouseButtonDblClick:
-        if(!settings->GetFullscreenDoubleClickEnabled())
+        if ((settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED) || !settings->GetFullscreenDoubleClickEnabled())
             break;
         if (session && !grab_input) {
             if (windowState() != Qt::WindowFullScreen)

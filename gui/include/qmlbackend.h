@@ -289,6 +289,7 @@ private:
     Settings *settings = {};
     QmlSettings *settings_qml = {};
     QmlMainWindow *window = {};
+    const bool tray_mode;
     StreamSession *session = {};
     QThread *frame_thread = {};
     QTimer *psn_reconnect_timer = {};

@@ -287,6 +287,7 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     , settings(settings)
     , settings_qml(new QmlSettings(settings, this))
     , window(window)
+    , tray_mode(!window)
 {
     qt_msg_handler = qInstallMessageHandler(msg_handler);
 
@@ -335,7 +336,7 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     updateControllerMappings();
     connect(settings, &Settings::ControllerMappingsUpdated, this, &QmlBackend::updateControllerMappings);
     connect(this, &QmlBackend::controllersChanged, this, &QmlBackend::updateControllerMappings);
-    if (window)
+    if (!tray_mode)
         auto_connect_mac = settings->GetAutoConnectHost().GetServerMAC();
     auto_connect_nickname = settings->GetAutoConnectHost().GetServerNickname();
     psn_auto_connect_timer = new QTimer(this);
@@ -539,8 +540,11 @@ bool QmlBackend::tryLastPS5(bool allow_remote)
         return true;
 
     const int local = discovery_manager.GetHosts().size();
-    const int count = local + settings->GetManualHosts().size() + psn_hosts.size();
+    // The PSN worker populates its maps asynchronously.
+    const int count = local + settings->GetManualHosts().size() + (updating_psn_hosts ? 0 : psn_hosts.size());
     for (int i = 0; i < (allow_remote ? count : local); ++i) {
+        if (i < local && discovery_manager.GetHosts().at(i).GetHostMAC().ToString() != mac)
+            continue;
         auto server = displayServerAt(i);
         if (!server.valid || !server.registered || !server.IsPS5()
             || server.registered_host.GetServerMAC().ToString() != mac)
@@ -553,6 +557,7 @@ bool QmlBackend::tryLastPS5(bool allow_remote)
 
 QmlBackend::~QmlBackend()
 {
+    psn_hosts_future.waitForFinished();
     teardownSession();
 #ifdef CHIAKI_HAVE_WEBENGINE
     if(request_interceptor)
@@ -690,7 +695,7 @@ void QmlBackend::profileChanged()
     window->setSettings(settings);
     setDiscoveryEnabled(true);
 
-    if (window)
+    if (!tray_mode)
         auto_connect_mac = settings->GetAutoConnectHost().GetServerMAC();
     auto_connect_nickname = settings->GetAutoConnectHost().GetServerNickname();
     psn_reconnect_timer->deleteLater();

@@ -119,6 +119,11 @@ jobs:
             test -s "chiaki-ng-Win/qml/QtQuick/$module/qmldir"
           done
 
+      - name: Test controller tray startup and OBS lifecycle
+        shell: pwsh
+        timeout-minutes: 2
+        run: ./test/controller-tray.ps1
+
       - name: Collect license notices and Windows sources
         run: |
           python scripts/package-windows-sources.py "$(cygpath -m "$MINGW_PREFIX")" "$(cygpath -m /var/lib/pacman/local)"

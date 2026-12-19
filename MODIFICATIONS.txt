@@ -19,6 +19,10 @@ chiaki-ng by Street Pea and contributors. Original notices remain in the sources
 
 2026-12-19  Added Windows fullscreen projector controls over a local pipe.
 
+2026-12-19  Added lazy Windows tray UI, OBS session monitoring, last PS5
+            selection and standby on OBS exit. Prevented controller-only
+            connections from automatically entering fullscreen.
+
 This modified program is distributed under the GNU Affero General Public
 License version 3 only with the additional OpenSSL permission in COPYING.
 No warranty is provided. Third-party components retain their own terms.
