@@ -1,10 +1,12 @@
-# chiaki-ng for Windows · Remote Play haptics
+# chiaki-ng-controller
 
-This fork of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) adds an optional fix for uneven left/right PS5 haptics, changes the video defaults and keeps the Windows display awake during controller use.
+Based on [ruhui12621-hub/chiaki-ng](https://github.com/ruhui12621-hub/chiaki-ng/tree/b25b1c414dcdd50e8683c6e0df33a5dbe3442e4c). Use OBS with an HDMI capture card for picture and sound while the desktop client forwards controller input to the console.
 
-**[Download the latest Windows x64 portable ZIP](https://github.com/ruhui12621-hub/chiaki-ng/releases/download/latest/chiaki-ng-Windows-x64.zip)** · [Release and build details](https://github.com/ruhui12621-hub/chiaki-ng/releases/tag/latest)
+New profiles default to **Settings → General → Audio/Video → Audio and Video Disabled**. Existing choices take precedence. Select **Audio and Video Enabled** and reconnect to restore streaming.
 
-Extract the entire ZIP and run `chiaki-ng-Win/chiaki.exe`. Keep the DLLs, `qml` folder and `qt.conf` alongside the executable. The upstream downloads further down this page do not include these changes.
+With video disabled the client requests the lowest desktop preset (360p, 30 fps, 2 Mbps target), skips decoder initialization and discards video before parsing. Remote Play still uses network bandwidth. Disabling game audio preserves PS5 haptic packets.
+
+For native PS5 haptics on Windows, connect a DualSense via USB and leave its audio device enabled. Native feedback, adaptive triggers, background controller input and the inherited channel fix are enabled by default. True Haptics Intensity starts at 100%. Ordinary rumble is a fallback when native output is unavailable.
 
 ## Remote Play Haptics Decoding Fix
 
@@ -43,7 +45,7 @@ The [detector](gui/include/xboxhaptics.h) looks for a repeating pattern in the [
 | Video scaling | New settings use the **Custom** video preset with **FSR 1** upscaling. This scales the image locally and does not raise the stream resolution. Existing saved choices take precedence. |
 | Local PS5 bitrate | At **1080p** on the local network, the default is **50 Mbps** when no nonzero bitrate is set. An explicit bitrate takes precedence. PS4 and internet streaming defaults are unchanged. |
 | Windows display | During streaming, button presses, held controls, touchpad input and significant stick or trigger movement reset the display idle timer. Sensor reports and small axis fluctuations are ignored. Normal idle timing resumes when input stops. |
-| Windows builds | Pushes to `main` trigger the [MSYS2 UCRT64 build](.github/workflows/build-msys2.yml). The [release workflow](.github/workflows/publish-windows.yml) checks the ZIP and Qt import path, then updates the rolling `latest` release with the portable ZIP. |
+| Windows builds | Pushes to `main` trigger the [MSYS2 UCRT64 build](.github/workflows/build-msys2.yml). Download the artifact from the successful run for this repository. |
 
 ## License and source
 
@@ -51,9 +53,7 @@ This is an **unofficial fork** maintained by [ruhui12621-hub](https://github.com
 
 The program and this fork's modifications are distributed under the **GNU Affero General Public License, version 3 only**, with the additional OpenSSL permission in [COPYING](COPYING). The software comes without warranty. Bundled libraries retain their own licenses.
 
-The [latest Windows release](https://github.com/ruhui12621-hub/chiaki-ng/releases/tag/latest) pairs `chiaki-ng-Windows-x64.zip` with [chiaki-ng-Windows-Source.zip](https://github.com/ruhui12621-hub/chiaki-ng/releases/download/latest/chiaki-ng-Windows-Source.zip). The two generic GitHub source downloads only contain the tagged repository snapshot.
-
-For an older build, follow the link in `SOURCE.txt` inside its portable ZIP. If it points to a file that has moved from `latest`, find the same filename in the [Windows source archive](https://github.com/ruhui12621-hub/chiaki-ng/releases/tag/windows-source-archive). Each Windows source ZIP includes the application, Windows build scripts, submodules used on Windows and dependency sources. See `THIRD-PARTY-NOTICES.txt` and `LICENSES/` for component details, license texts and package source links.
+Windows releases of the parent repository do not include the controller-only defaults.
 
 ---
 

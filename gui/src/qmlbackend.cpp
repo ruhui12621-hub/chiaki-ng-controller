@@ -977,7 +977,10 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         logged_hw_transfer_formats.clear();
         logged_hw_transfer_failures.clear();
     }
-    QStringList availableDecoders = settings_qml->availableDecoders();
+    const bool video_disabled = session_info.audio_video_disabled & CHIAKI_VIDEO_DISABLED;
+    if (video_disabled)
+        session_info.hw_decoder.clear();
+    QStringList availableDecoders = video_disabled ? QStringList{} : settings_qml->availableDecoders();
     if (!session_info.hw_decoder.isEmpty()
         && session_info.hw_decoder != "auto"
         && session_info.hw_decoder != "none"

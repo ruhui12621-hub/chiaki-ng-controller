@@ -561,7 +561,7 @@ DialogView {
 
                         Label {
                             Layout.alignment: Qt.AlignRight
-                            text: qsTr("(Audio and Video Enabled)")
+                            text: qsTr("(Audio and Video Disabled)")
                         }
 
                         Label {

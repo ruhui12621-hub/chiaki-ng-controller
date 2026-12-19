@@ -409,36 +409,39 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	memset(led_color, 0, sizeof(led_color));
 	packet_loss_max = connect_info.packet_loss_max;
 	ChiakiErrorCode err;
+	if(!(connect_info.audio_video_disabled & CHIAKI_VIDEO_DISABLED))
+	{
 #if CHIAKI_LIB_ENABLE_PI_DECODER
-	if(connect_info.decoder == Decoder::Pi)
-	{
-		pi_decoder = CHIAKI_NEW(ChiakiPiDecoder);
-		if(chiaki_pi_decoder_init(pi_decoder, log.GetChiakiLog()) != CHIAKI_ERR_SUCCESS)
-			throw ChiakiException("Failed to initialize Raspberry Pi Decoder");
-	}
-	else
-	{
-#endif
-		ffmpeg_decoder = new ChiakiFfmpegDecoder;
-		ChiakiLogSniffer sniffer;
-		chiaki_log_sniffer_init(&sniffer, CHIAKI_LOG_ALL, GetChiakiLog());
-		err = chiaki_ffmpeg_decoder_init(ffmpeg_decoder,
-				chiaki_log_sniffer_get_log(&sniffer),
-				chiaki_target_is_ps5(connect_info.target) ? connect_info.video_profile.codec : CHIAKI_CODEC_H264,
-				connect_info.video_profile.max_fps,
-				connect_info.hw_decoder.isEmpty() ? NULL : connect_info.hw_decoder.toUtf8().constData(),
-				connect_info.hw_device_ctx, FfmpegFrameCb, this);
-		if(err != CHIAKI_ERR_SUCCESS)
+		if(connect_info.decoder == Decoder::Pi)
 		{
-			QString log = QString::fromUtf8(chiaki_log_sniffer_get_buffer(&sniffer));
-			chiaki_log_sniffer_fini(&sniffer);
-			throw ChiakiException("Failed to initialize FFMPEG Decoder:\n" + log);
+			pi_decoder = CHIAKI_NEW(ChiakiPiDecoder);
+			if(chiaki_pi_decoder_init(pi_decoder, log.GetChiakiLog()) != CHIAKI_ERR_SUCCESS)
+				throw ChiakiException("Failed to initialize Raspberry Pi Decoder");
 		}
-		chiaki_log_sniffer_fini(&sniffer);
-		ffmpeg_decoder->log = GetChiakiLog();
-#if CHIAKI_LIB_ENABLE_PI_DECODER
-	}
+		else
+		{
 #endif
+			ffmpeg_decoder = new ChiakiFfmpegDecoder;
+			ChiakiLogSniffer sniffer;
+			chiaki_log_sniffer_init(&sniffer, CHIAKI_LOG_ALL, GetChiakiLog());
+			err = chiaki_ffmpeg_decoder_init(ffmpeg_decoder,
+					chiaki_log_sniffer_get_log(&sniffer),
+					chiaki_target_is_ps5(connect_info.target) ? connect_info.video_profile.codec : CHIAKI_CODEC_H264,
+					connect_info.video_profile.max_fps,
+					connect_info.hw_decoder.isEmpty() ? NULL : connect_info.hw_decoder.toUtf8().constData(),
+					connect_info.hw_device_ctx, FfmpegFrameCb, this);
+			if(err != CHIAKI_ERR_SUCCESS)
+			{
+				QString log = QString::fromUtf8(chiaki_log_sniffer_get_buffer(&sniffer));
+				chiaki_log_sniffer_fini(&sniffer);
+				throw ChiakiException("Failed to initialize FFMPEG Decoder:\n" + log);
+			}
+			chiaki_log_sniffer_fini(&sniffer);
+			ffmpeg_decoder->log = GetChiakiLog();
+#if CHIAKI_LIB_ENABLE_PI_DECODER
+		}
+#endif
+	}
 	audio_volume = connect_info.audio_volume;
 	start_mic_unmuted = connect_info.start_mic_unmuted;
 	audio_out_device_name = connect_info.audio_out_device;
@@ -583,13 +586,9 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 #if CHIAKI_LIB_ENABLE_PI_DECODER
 	if(pi_decoder)
 		chiaki_session_set_video_sample_cb(&session, chiaki_pi_decoder_video_sample_cb, pi_decoder);
-	else
-	{
 #endif
+	if(ffmpeg_decoder)
 		chiaki_session_set_video_sample_cb(&session, chiaki_ffmpeg_decoder_video_sample_cb, ffmpeg_decoder);
-#if CHIAKI_LIB_ENABLE_PI_DECODER
-	}
-#endif
 
 	chiaki_session_set_event_cb(&session, EventCb, this);
 

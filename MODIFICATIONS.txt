@@ -13,6 +13,10 @@ chiaki-ng by Street Pea and contributors. Original notices remain in the sources
             builds and publishing. Renamed the haptics option, documented
             the changes and added license notices and source packaging.
 
+2026-12-19  chiaki-ng-controller: default to controller-only sessions, request
+            360p at 30 fps and skip video decoder setup when video is off.
+            Preserve the native DualSense path and optional channel fix.
+
 This modified program is distributed under the GNU Affero General Public
 License version 3 only with the additional OpenSSL permission in COPYING.
 No warranty is provided. Third-party components retain their own terms.
