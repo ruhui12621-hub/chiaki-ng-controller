@@ -1,6 +1,8 @@
 #pragma once
 
 #include "streamsession.h"
+#include "obsretry.h"
+#include <QTimer>
 #include "discoverymanager.h"
 #include "qmlmainwindow.h"
 #include "qmlcontroller.h"
@@ -114,7 +116,9 @@ public:
     QmlBackend(Settings *settings, QmlMainWindow *window);
     ~QmlBackend();
     void attachWindow(QmlMainWindow *main_window);
-    bool tryLastPS5(bool allow_remote);
+    void startObsConnection();
+    void pauseObsDiscovery(bool paused) { obs_paused = paused; if (!paused) tryLastPS5(); }
+    void cancelObsConnection();
     bool connectedPS5() const;
 
     QmlMainWindow *qmlWindow() const;
@@ -243,6 +247,7 @@ signals:
     void autoConnectChanged();
     void wakeupStartInitiated();
     void wakeupStartFailed();
+    void obsRetriesExhausted();
     void windowTypeUpdated(WindowType type);
 
     void error(const QString &title, const QString &text);
@@ -277,6 +282,14 @@ private:
     void updateControllers();
     void updateControllerMappings();
     void updateDiscoveryHosts();
+    ObsRetry obs_retry;
+    QTimer obs_timer;
+    bool obs_remote = false;
+    bool obs_paused = false;
+    unsigned connection_generation = 0;
+    void tryLastPS5();
+    void retryObsConnection();
+    void connectToHostImpl(int index, QString nickname);
     void updatePsnHosts();
     void updatePsnHostsThread();
     void updateAudioVolume();

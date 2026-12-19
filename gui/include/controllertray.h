@@ -46,10 +46,8 @@ class ControllerTray final : public QObject
     QSystemTrayIcon tray;
     QLocalServer owners;
     QSet<DWORD> active;
-    QTimer discovery;
     QTimer grace;
     bool pin_required = false;
-    int searches = 0;
 
     bool eventFilter(QObject *object, QEvent *event) override
     {
@@ -88,6 +86,8 @@ class ControllerTray final : public QObject
         if (!process)
             return false;
 
+        if (grace.isActive())
+            backend.pauseObsDiscovery(false);
         grace.stop();
         active.insert(pid);
         auto *notifier = new QWinEventNotifier(process.release(), this);
@@ -96,8 +96,10 @@ class ControllerTray final : public QObject
             notifier->setEnabled(false);
             notifier->deleteLater();
             active.remove(pid);
-            if (active.isEmpty())
+            if (active.isEmpty()) {
+                backend.pauseObsDiscovery(true);
                 grace.start(3000);
+            }
         });
         return true;
     }
@@ -105,7 +107,7 @@ class ControllerTray final : public QObject
     void finish()
     {
         owners.close();
-        discovery.stop();
+        backend.cancelObsConnection();
         if (!backend.connectedPS5()) {
             QCoreApplication::exit(0);
             return;
@@ -147,13 +149,10 @@ public:
             return false;
 
         tray.setToolTip(QStringLiteral("chiaki-ng · OBS"));
-        connect(&discovery, &QTimer::timeout, this, [this] {
-            if (!active.isEmpty() && backend.tryLastPS5(++searches >= 6))
-                discovery.stop();
+        connect(&backend, &QmlBackend::obsRetriesExhausted, this, [this] {
+            tray.showMessage(QStringLiteral("chiaki-ng"), QStringLiteral("连接 PS5 失败，请从托盘打开并手动重试。"));
         });
-        discovery.start(1000);
-        if (backend.tryLastPS5(false))
-            discovery.stop();
+        backend.startObsConnection();
         return true;
     }
 
@@ -169,9 +168,7 @@ public:
                 openWindow();
         });
         connect(&backend, &QmlBackend::sessionChanged, this, [this](StreamSession *session) {
-            if (session)
-                discovery.stop();
-            else
+            if (!session)
                 pin_required = false;
         });
         connect(&backend, &QmlBackend::sessionPinDialogRequested, this, [this] {

@@ -405,6 +405,12 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     });
     connect(wakeup_start_timer, &QTimer::timeout, this, [this]
     {
+        if (obs_retry.phase == ObsRetry::Phase::Connecting) {
+            teardownSession();
+            retryObsConnection();
+            emit sessionChanged(nullptr);
+            return;
+        }
         emit wakeupStartFailed();
     });
     connect(wakeup_resend_timer, &QTimer::timeout, this, [this]
@@ -520,39 +526,83 @@ bool QmlBackend::connectedPS5() const
     return session && session->IsConnected() && chiaki_target_is_ps5(session_info.target);
 }
 
-bool QmlBackend::tryLastPS5(bool allow_remote)
+void QmlBackend::startObsConnection()
 {
-    if (session || !(settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED))
-        return true;
+    obs_retry.start();
+    obs_remote = false;
+    obs_timer.setSingleShot(true);
+    connect(&obs_timer, &QTimer::timeout, this, [this] {
+        obs_remote = true;
+        obs_retry.resume();
+        tryLastPS5();
+    });
+    connect(this, &QmlBackend::hostsChanged, this, &QmlBackend::tryLastPS5, Qt::QueuedConnection);
+    obs_timer.start(6000);
+    tryLastPS5();
+}
+
+void QmlBackend::cancelObsConnection()
+{
+    ++connection_generation;
+    obs_timer.stop();
+    obs_retry.stop();
+}
+
+void QmlBackend::retryObsConnection()
+{
+    const int delay = obs_retry.failed();
+    if (delay != 0) {
+        // A failed wake or construction must not leave the next attempt waiting
+        // for the nickname from the previous attempt.
+        wakeup_start = false;
+        wakeup_nickname.clear();
+        wakeup_start_timer->stop();
+        wakeup_resend_timer->stop();
+        if (delay > 0)
+            obs_timer.start(delay);
+        else
+            emit obsRetriesExhausted();
+    }
+}
+
+void QmlBackend::tryLastPS5()
+{
+    if (obs_paused || obs_retry.phase != ObsRetry::Phase::Discovering || session)
+        return;
+    if (!(settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED))
+        return cancelObsConnection();
 
     QString mac = settings->GetLastPS5();
     if (mac.isEmpty()) {
-        // Upgrades have no history. Only infer a target if unambiguous.
         for (const auto &host : settings->GetRegisteredHosts()) {
             if (!chiaki_target_is_ps5(host.GetTarget()))
                 continue;
             if (!mac.isEmpty())
-                return true;
+                return cancelObsConnection();
             mac = host.GetServerMAC().ToString();
         }
     }
     if (mac.isEmpty())
-        return true;
+        return cancelObsConnection();
 
-    const int local = discovery_manager.GetHosts().size();
-    // The PSN worker populates its maps asynchronously.
-    const int count = local + settings->GetManualHosts().size() + (updating_psn_hosts ? 0 : psn_hosts.size());
-    for (int i = 0; i < (allow_remote ? count : local); ++i) {
-        if (i < local && discovery_manager.GetHosts().at(i).GetHostMAC().ToString() != mac)
+    const auto discovered = discovery_manager.GetHosts();
+    const int local = discovered.size();
+    const int count = local + (obs_remote ? settings->GetManualHosts().size() + psn_hosts.size() : 0);
+    for (int i = 0; i < count; ++i) {
+        if (i < local && discovered.at(i).GetHostMAC().ToString() != mac)
             continue;
         auto server = displayServerAt(i);
         if (!server.valid || !server.registered || !server.IsPS5()
             || server.registered_host.GetServerMAC().ToString() != mac)
             continue;
-        connectToHost(i, server.registered_host.GetServerNickname());
-        return true;
+        if (obs_retry.begin()) {
+            obs_timer.stop();
+            connectToHostImpl(i, server.discovered ? server.discovery_host.host_name
+                                                  : server.registered_host.GetServerNickname());
+        }
+        return;
     }
-    return false;
+    // No match yet. Wait for discovery or PSN updates instead of polling.
 }
 
 QmlBackend::~QmlBackend()
@@ -677,6 +727,7 @@ QList<QmlController*> QmlBackend::qmlControllers() const
 
 void QmlBackend::profileChanged()
 {
+    cancelObsConnection();
     QString profile = settings->GetCurrentProfile();
     Settings *settings_copy = new Settings(profile);
     if (settings->ControllerOnlyForced())
@@ -948,11 +999,14 @@ bool QmlBackend::autoConnect() const
 
 void QmlBackend::psnCancel(bool stop_thread)
 {
+    cancelObsConnection();
     session->CancelPsnConnection(stop_thread);
 }
 
 void QmlBackend::checkPsnConnection(const ChiakiErrorCode &err)
 {
+    if (err != CHIAKI_ERR_SUCCESS)
+        retryObsConnection();
     switch(err)
     {
         case CHIAKI_ERR_SUCCESS:
@@ -1000,6 +1054,7 @@ void QmlBackend::startSession(bool emit_session_changed)
         }
         teardownSession();
         emit sessionChanged(nullptr);
+        retryObsConnection();
         emit error(tr("Stream failed"), tr("Failed to start Stream Session: %1").arg(e.what()));
         return;
     }
@@ -1175,10 +1230,13 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
     try {
         session = new StreamSession(session_info, this);
     } catch (const Exception &e) {
+        retryObsConnection();
         emit error(tr("Stream failed"), tr("Failed to initialize Stream Session: %1").arg(e.what()));
         return;
     }
 
+    if (obs_retry.phase == ObsRetry::Phase::Connecting)
+        session->UseExternalRetry();
     session->SetXboxHaptics(settings_qml->xboxHaptics());
     connect(settings_qml, &QmlSettings::xboxHapticsChanged, session, [settings = settings_qml, stream = session]() {
         stream->SetXboxHaptics(settings->xboxHaptics());
@@ -1228,7 +1286,19 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         if (session != session_for_connections)
             return;
 
-        if (chiaki_quit_reason_is_error(reason)) {
+        switch (reason) {
+        case CHIAKI_QUIT_REASON_SESSION_REQUEST_UNKNOWN:
+        case CHIAKI_QUIT_REASON_SESSION_REQUEST_CONNECTION_REFUSED:
+        case CHIAKI_QUIT_REASON_CTRL_UNKNOWN:
+        case CHIAKI_QUIT_REASON_CTRL_CONNECT_FAILED:
+        case CHIAKI_QUIT_REASON_CTRL_CONNECTION_REFUSED:
+        case CHIAKI_QUIT_REASON_STREAM_CONNECTION_UNKNOWN:
+            retryObsConnection();
+            break;
+        default:
+            cancelObsConnection();
+        }
+        if (chiaki_quit_reason_is_error(reason) && obs_retry.phase != ObsRetry::Phase::Backoff) {
             QString m = tr("Chiaki Session has quit") + ":\n" + chiaki_quit_reason_string(reason);
             if (!reason_str.isEmpty())
                 m += "\n" + tr("Reason") + ": \"" + reason_str + "\"";
@@ -1284,6 +1354,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
             return;
 
         if (session_for_connections->IsConnected()) {
+            obs_retry.connected();
             if (chiaki_target_is_ps5(session_info.target) && !session_info.registered_mac.isEmpty())
                 settings->SetLastPS5(session_info.registered_mac);
             setDiscoveryEnabled(false);
@@ -1599,6 +1670,12 @@ void QmlBackend::setWebEngineHints(QQuickWebEngineProfile *profile)
 
 void QmlBackend::connectToHost(int index, QString nickname)
 {
+    cancelObsConnection();
+    connectToHostImpl(index, nickname);
+}
+
+void QmlBackend::connectToHostImpl(int index, QString nickname)
+{
     const bool video = !(settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED);
     if (window && video)
         window->setWindowAdjustable(false);
@@ -1619,6 +1696,7 @@ void QmlBackend::connectToHost(int index, QString nickname)
         const bool wake_ps5 = server.IsPS5();
         if(!sendWakeup(wake_host, wake_regist_key, wake_ps5))
         {
+            retryObsConnection();
             qCWarning(chiakiGui) << "Couldn't wakeup server";
             if (window && video)
                 window->setWindowAdjustable(true);
@@ -1701,21 +1779,25 @@ void QmlBackend::connectToHost(int index, QString nickname)
         QString expiry_s = settings->GetPsnAuthTokenExpiry();
         QString refresh = settings->GetPsnRefreshToken();
         if(expiry_s.isEmpty() || refresh.isEmpty())
-            return;
+            return cancelObsConnection();
         QDateTime expiry = QDateTime::fromString(expiry_s, settings->GetTimeFormat());
         // give 1 minute buffer
         QDateTime now = QDateTime::currentDateTime().addSecs(60);
         if(now.secsTo(expiry) < 1)
         {
+            const unsigned generation = connection_generation;
             PSNToken *psnToken = new PSNToken(settings, this);
-            connect(psnToken, &PSNToken::PSNTokenError, this, [this](const QString &error) {
+            connect(psnToken, &PSNToken::PSNTokenError, this, [this, generation](const QString &error) {
+                if (generation != connection_generation) return;
+                retryObsConnection();
                 qCWarning(chiakiGui) << "Could not refresh token. Automatic PSN Connection Unavailable!" << error;
             });
             connect(psnToken, &PSNToken::UnauthorizedError, this, &QmlBackend::psnCredsExpired);
             connect(psnToken, &PSNToken::PSNTokenSuccess, this, []() {
                 qCWarning(chiakiGui) << "PSN Remote Connection Tokens Refreshed.";
             });
-            connect(psnToken, &PSNToken::PSNTokenSuccess, this, [this, info]() {
+            connect(psnToken, &PSNToken::PSNTokenSuccess, this, [this, info, generation]() {
+                if (generation != connection_generation) return;
                 createSession(info);
             });
                 connect(psnToken, &PSNToken::Finished, psnToken, &QObject::deleteLater);
@@ -1729,6 +1811,7 @@ void QmlBackend::connectToHost(int index, QString nickname)
 
 void QmlBackend::stopSession(bool sleep)
 {
+    cancelObsConnection();
     if (!session)
         return;
 
@@ -1801,6 +1884,7 @@ bool QmlBackend::handlePsnLoginRedirect(const QUrl &url)
 
 void QmlBackend::stopAutoConnect()
 {
+    cancelObsConnection();
     auto_connect_mac = {};
     if(!wakeup_nickname.isEmpty())
     {
