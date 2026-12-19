@@ -18,7 +18,7 @@ concurrency:
 jobs:
   publish:
     if: >-
-      github.repository == 'ruhui12621-hub/chiaki-ng' &&
+      github.repository == 'ruhui12621-hub/chiaki-ng-controller' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
        github.event.workflow_run.conclusion == 'success')
@@ -59,7 +59,8 @@ jobs:
           unzip -p "$src" MSYS2-packages.txt | grep -oE '[^/ ]+\.src\.tar\.zst$' | sort -u > expected-sources
           unzip -Z1 "$src" | grep -E '\.src\.tar\.zst$' | sort -u > packaged-sources
           diff -u expected-sources packaged-sources
-          unzip -p "$base-portable.zip" chiaki-ng-Win/SOURCE.txt | grep -Fx "Source archive: https://github.com/$GH_REPO/releases/download/windows-source-archive/$src"
+          unzip -p "$base-portable.zip" chiaki-ng-Win/SOURCE.txt | grep -Fx "Source archive: $src"
+          unzip -p "$base-portable.zip" chiaki-ng-Win/SOURCE.txt | grep -Fx "Commit: https://github.com/$GH_REPO/tree/$sha"
           echo "SOURCE_ZIP=$src" >> "$GITHUB_ENV"
           unzip -p "$base-portable.zip" chiaki-ng-Win/qt.conf | tr -d '\r' | grep -Fx 'QmlImports=qml'
           echo "SHA=$sha" >> "$GITHUB_ENV"
@@ -124,7 +125,7 @@ jobs:
           fi
 
           cp "$SOURCE_ZIP" "$source"
-          title="chiaki-ng Windows x64 (latest)"
+          title="chiaki-ng-controller Windows x64 (latest)"
           notes="[Download Windows x64]($web/releases/download/latest/$binary) · [Matching source ZIP]($web/releases/download/latest/$source) · [Source archive]($web/releases/tag/$archive)
 
           Unofficial fork by ruhui12621-hub · [Build $BUILD_ID]($web/actions/runs/$BUILD_ID) · [${SHA:0:7}]($web/commit/$SHA) · [Dated modifications]($web/blob/$SHA/MODIFICATIONS.txt)

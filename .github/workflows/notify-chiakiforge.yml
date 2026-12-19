@@ -11,7 +11,7 @@ permissions: {}
 jobs:
   notify:
     if: >-
-      github.repository == 'ruhui12621-hub/chiaki-ng' &&
+      github.repository == 'ruhui12621-hub/chiaki-ng-controller' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' ||
        (github.event.workflow_run.conclusion == 'success' &&
