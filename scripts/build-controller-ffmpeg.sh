@@ -12,6 +12,9 @@ fetch nv-codec-headers 0a6fba9a2820628b8103464f4c8753ee05838baa 1d2070546de622fd
 make -C nv-headers PREFIX="$MINGW_PREFIX" install
 git apply --directory=ffmpeg-src scripts/flatpak/0001-vulkan-ignore-frames-without-hw-context.patch
 cd ffmpeg-src
+# Some Vulkan SDKs omit the portability subset name. FFmpeg only uses it
+# as a string to probe the device, so keep the same optional runtime check.
+sed -i '/^static const VulkanOptExtension optional_device_exts/i#ifndef VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME\n#define VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME "VK_KHR_portability_subset"\n#endif' libavutil/hwcontext_vulkan.c
 ./configure --prefix="$MINGW_PREFIX" --disable-static --enable-shared \
     --disable-programs --disable-doc --disable-debug --disable-everything \
     --disable-avfilter --disable-avdevice --disable-swscale --disable-network \
