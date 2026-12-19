@@ -2,7 +2,7 @@ name: Build chiaki-ng msys2 x86 Windows
 
 on:
   push:
-    branches: [main]
+    branches: [main, xbox-direct]
   workflow_dispatch:
     inputs:
       libplacebo_version:
@@ -76,7 +76,7 @@ jobs:
       - name: Test managed retries and existing haptics behavior
         run: |
           set -e
-          for test in obsretry xboxhaptics; do
+          for test in obsretry xboxhaptics xboxdirect; do
             g++ -std=c++17 -Igui/include test/$test.cpp -o "$test.exe"
             ./"$test.exe"
           done
@@ -115,6 +115,7 @@ jobs:
           ./scripts/deploy-windows-msys2.sh chiaki-ng-Win build/gui/chiaki.exe "${{ github.workspace }}/build/third-party/cpp-steam-tools" "$MINGW_PREFIX" gui/src/qml
 
           # Keep QML lookup relative to the executable, including on non-ASCII paths.
+          cp scripts/Xbox-Direct.cmd chiaki-ng-Win/
           cp scripts/qt-portable.conf chiaki-ng-Win/qt.conf
           for module in Controls Controls/Material Layouts; do
             test -s "chiaki-ng-Win/qml/QtQuick/$module/qmldir"

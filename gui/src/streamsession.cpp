@@ -699,7 +699,11 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		}
 #endif
 		rumble_haptics_intensity = connect_info.rumble_haptics_intensity;
-		ConnectRumbleHaptics();
+		if (!xbox_direct)
+			ConnectRumbleHaptics();
+		else
+			connect(ControllerManager::GetInstance(), &ControllerManager::XboxPollFinished,
+				this, &StreamSession::PumpXboxMotors);
 	}
 	UpdateGamepads();
 	QTimer *packet_loss_timer = new QTimer(this);
@@ -782,6 +786,10 @@ StreamSession::~StreamSession()
 	QMetaObject::invokeMethod(this, [this]() {
 		for(auto controller : controllers)
 		{
+#ifdef Q_OS_WIN
+			if (xbox_direct && xbox_triggers && controller->GetController())
+				SDL_GameControllerRumbleTriggers(controller->GetController(), 0, 0, 0);
+#endif
 			const uint8_t clear_effect[10] = { 0 };
 			controller->SetTriggerEffects(0x05, clear_effect, 0x05, clear_effect);
 			controller->SetRumble(0,0);
@@ -1182,6 +1190,32 @@ void StreamSession::HandleDpadTouchEvent(ChiakiControllerState *state, bool plac
 	CHIAKI_LOGW(GetChiakiLog(), "Dpad Touch event called without dpad press, ignoring...");
 }
 
+void StreamSession::PumpXboxMotors()
+{
+#if defined(Q_OS_WIN) && CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+	if (controllers.size() != 1)
+		return;
+	auto pad = controllers.constBegin().value();
+	auto device = pad->GetController();
+	if (!device || !pad->IsConnected())
+		return;
+	auto now = chiaki_time_now_monotonic_ms();
+	auto state = pad->GetState();
+	auto next = xbox_feedback.read(state.l2_state, state.r2_state, now);
+	// Refresh short SDL leases only while active. Retry failed writes at 20 Hz.
+	if (next == xbox_last && ((!xbox_failed && next == XboxDirect::Power{}) || now-xbox_write_ms < 50))
+		return;
+	bool failed = SDL_GameControllerRumble(device, next[0], next[1], 120) != 0;
+	if (xbox_triggers && SDL_GameControllerRumbleTriggers(device, next[2], next[3], 120) != 0)
+		failed = true;
+	if (failed && !xbox_failed)
+		CHIAKI_LOGW(log.GetChiakiLog(), "Xbox direct motor output failed: %s", SDL_GetError());
+	xbox_failed = failed;
+	xbox_last = next;
+	xbox_write_ms = now;
+#endif
+}
+
 void StreamSession::UpdateGamepads()
 {
 #if CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
@@ -1219,6 +1253,15 @@ void StreamSession::UpdateGamepads()
 			connect(controller, &Controller::StateChanged, this, &StreamSession::SendFeedbackState);
 			connect(controller, &Controller::MicButtonPush, this, &StreamSession::ToggleMute);
 			controllers[controller_id] = controller;
+#ifdef Q_OS_WIN
+			if (xbox_direct) {
+				xbox_feedback.clear();
+				xbox_last = {};
+				xbox_failed = false;
+				xbox_triggers = controller->GetController() && SDL_GameControllerHasRumbleTriggers(controller->GetController());
+				CHIAKI_LOGI(log.GetChiakiLog(), "Xbox direct, impulse triggers: %s", xbox_triggers ? "yes" : "no");
+			}
+#endif
 			if(controller->IsHandheld())
 			{
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
@@ -2278,7 +2321,7 @@ void StreamSession::PushHapticsFrame(uint8_t *buf, size_t buf_size)
 		return;
 	}
 #endif
-	if((rumble_haptics_intensity != RumbleHapticsIntensity::Off) && haptics_output == 0)
+	if(!xbox_direct && (rumble_haptics_intensity != RumbleHapticsIntensity::Off) && haptics_output == 0)
 	{
 		int16_t amplitudel = 0, amplituder = 0;
 		uint32_t suml = 0, sumr = 0;
@@ -2352,9 +2395,9 @@ void StreamSession::PushHapticsFrame(uint8_t *buf, size_t buf_size)
 			emit RumbleHapticPushed(strength);
 		return;
 	}
-	if(haptics_output == 0)
+	if(!xbox_direct && (haptics_output == 0 || ps5_rumble_intensity < 0))
 		return;
-	if(ps5_rumble_intensity < 0)
+	if(buf_size > 120)
 		return;
 	if(!haptics_resampler_buf)
 	{
@@ -2398,6 +2441,11 @@ void StreamSession::PushHapticsFrame(uint8_t *buf, size_t buf_size)
 	if (SDL_ConvertAudio(&cvt) != 0)
 	{
 		CHIAKI_LOGE(log.GetChiakiLog(), "Failed to resample haptics audio: %s", SDL_GetError());
+		return;
+	}
+
+	if (xbox_direct) {
+		xbox_feedback.audio(cvt.buf, cvt.len_cvt, chiaki_time_now_monotonic_ms());
 		return;
 	}
 
@@ -2446,6 +2494,10 @@ void StreamSession::Event(ChiakiEvent *event)
 			emit NicknameReceived(event->server_nickname);
 			break;
 		case CHIAKI_EVENT_RUMBLE: {
+			if (xbox_direct) {
+				xbox_feedback.rumble(event->rumble.left, event->rumble.right, chiaki_time_now_monotonic_ms());
+				break;
+			}
 			if(ps5_rumble_intensity < 0)
 				return;
 			uint8_t left = event->rumble.left;
@@ -2527,6 +2579,8 @@ void StreamSession::Event(ChiakiEvent *event)
 			break;
 		}
 		case CHIAKI_EVENT_HAPTIC_INTENSITY: {
+			if (xbox_direct)
+				xbox_feedback.intensity(false, event->intensity == Off ? 0.f : event->intensity == Weak ? .33f : event->intensity == Medium ? .5f : 1.f);
 			switch(event->intensity)
 			{
 				case Off: {
@@ -2556,6 +2610,8 @@ void StreamSession::Event(ChiakiEvent *event)
 			break;
 		}
 		case CHIAKI_EVENT_TRIGGER_INTENSITY: {
+			if (xbox_direct)
+				xbox_feedback.intensity(true, event->intensity == Off ? 0.f : event->intensity == Weak ? .33f : event->intensity == Medium ? .5f : 1.f);
 			switch(event->intensity)
 			{
 				case Off: {
@@ -2581,6 +2637,11 @@ void StreamSession::Event(ChiakiEvent *event)
 			break;
 		}
 		case CHIAKI_EVENT_TRIGGER_EFFECTS: {
+			if (xbox_direct) {
+				const auto &fx = event->trigger_effects;
+				xbox_feedback.triggers(fx.type_left, fx.left, fx.type_right, fx.right, chiaki_time_now_monotonic_ms());
+				break;
+			}
 			if(ps5_trigger_intensity < 0)
 				return;
 			uint8_t type_left = event->trigger_effects.type_left;

@@ -155,6 +155,8 @@ ControllerManager::ControllerManager(QObject *parent)
 
 	auto timer = new QTimer(this);
 	connect(timer, &QTimer::timeout, this, &ControllerManager::HandleEvents);
+	if (XboxDirectEnabled())
+		timer->setTimerType(Qt::PreciseTimer);
 	timer->start(UPDATE_INTERVAL_MS);
 	auto move_timer = new QTimer(this);
 	connect(move_timer, &QTimer::timeout, this, &ControllerManager::CheckMoved);
@@ -264,6 +266,21 @@ void ControllerManager::UpdateAvailableControllers()
 		if(!SDL_IsGameController(i))
 			continue;
 
+#ifdef Q_OS_WIN
+		if (XboxDirectEnabled()) {
+			auto type = SDL_GameControllerTypeForIndex(i);
+			if (SDL_JoystickGetDeviceVendor(i) != 0x045e ||
+					(type != SDL_CONTROLLER_TYPE_XBOXONE && type != SDL_CONTROLLER_TYPE_XBOX360))
+				continue;
+			// Keep the same device until unplugged. Never combine two Xbox pads.
+			auto id = SDL_JoystickGetDeviceInstanceID(i);
+			if (id >= 0 && (current_controllers.isEmpty() || available_controllers.contains(id))) {
+				current_controllers.clear();
+				current_controllers.insert(id);
+			}
+			continue;
+		}
+#endif
 		// We'll try to identify pads with Motion Control
 		SDL_JoystickGUID guid = SDL_JoystickGetGUID(SDL_JoystickOpen(i));
 		char guid_str[256];
@@ -335,6 +352,8 @@ void ControllerManager::HandleEvents()
 				break;
 		}
 	}
+	if (XboxDirectEnabled())
+		emit XboxPollFinished();
 #endif
 }
 
@@ -619,7 +638,10 @@ inline bool Controller::HandleButtonEvent(SDL_ControllerButtonEvent event) {
 			ps_btn = CHIAKI_CONTROLLER_BUTTON_PS;
 			break;
 		case SDL_CONTROLLER_BUTTON_MISC1:
-			micbutton_push = true;
+			if (ControllerManager::XboxDirectEnabled())
+				ps_btn = CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+			else
+				micbutton_push = true;
 			break;
 		case SDL_CONTROLLER_BUTTON_PADDLE1:
 			return false;

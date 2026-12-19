@@ -50,6 +50,15 @@ class ControllerManager : public QObject
 
 	public:
 		static ControllerManager *GetInstance();
+		static bool XboxDirectEnabled()
+		{
+#ifdef Q_OS_WIN
+			static const bool enabled = qgetenv("CHIAKI_XBOX_DIRECT") == "1";
+			return enabled;
+#else
+			return false;
+#endif
+		}
 
 		ControllerManager(QObject *parent = nullptr);
 		~ControllerManager();
@@ -65,6 +74,7 @@ class ControllerManager : public QObject
 	signals:
 		void AvailableControllersUpdated();
 		void ControllerMoved();
+		void XboxPollFinished();
 		void AudioOutputDeviceAdded(const QString &name);
 };
 

@@ -31,6 +31,7 @@
 #include "sessionlog.h"
 #include "controllermanager.h"
 #include "xboxhaptics.h"
+#include "xboxdirect.h"
 #include "settings.h"
 
 #include <QObject>
@@ -291,6 +292,13 @@ class StreamSession : public QObject
 		size_t haptics_retry_attempt = 0;
 		QAtomicInteger<int> xbox_haptics_enabled{0};
 		XboxHaptics xbox_haptics;
+		const bool xbox_direct = ControllerManager::XboxDirectEnabled();
+		XboxDirect xbox_feedback;
+		XboxDirect::Power xbox_last{};
+		uint64_t xbox_write_ms = 0;
+		bool xbox_failed = false;
+		bool xbox_triggers = false;
+		void PumpXboxMotors();
 		SDL_AudioCVT haptics_cvt;
 		uint8_t *haptics_resampler_buf;
 		MicBuf mic_buf;

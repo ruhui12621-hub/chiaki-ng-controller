@@ -132,6 +132,19 @@ int real_main(int argc, char *argv[])
 		return 1;
 	}
 
+#ifdef Q_OS_WIN
+	// OBS sets a DualSense-only filter for the portable bundle. Override
+	// it only in this child process, before SDL initializes any subsystem.
+	for (int i=1; i<argc; ++i)
+		if (!strcmp(argv[i], "--xbox-direct"))
+			qputenv("CHIAKI_XBOX_DIRECT", "1");
+	if (ControllerManager::XboxDirectEnabled()) {
+		qunsetenv("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
+		qputenv("SDL_XINPUT_ENABLED", "1");
+		qputenv("SDL_JOYSTICK_RAWINPUT", "1");
+		qputenv("SDL_JOYSTICK_RAWINPUT_CORRELATE_XINPUT", "1");
+	}
+#endif
     SDL_SetHint(SDL_HINT_APP_NAME, "chiaki-ng");
 
 	if(SDL_Init(SDL_INIT_AUDIO) < 0)
@@ -202,6 +215,7 @@ int real_main(int argc, char *argv[])
 	QCommandLineOption controller_option("controller-only", "Disable game audio and video for this run.");
 	QCommandLineOption parent_option("parent-pid", "Follow this OBS process in controller mode.", "pid");
 	parser.addOption(controller_option);
+	parser.addOption(QCommandLineOption("xbox-direct", "Use one Microsoft Xbox controller directly, without a virtual DualSense."));
 	parser.addOption(parent_option);
 #endif
 	parser.process(app);
