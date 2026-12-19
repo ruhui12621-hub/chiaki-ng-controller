@@ -26,6 +26,9 @@ chiaki-ng by Street Pea and contributors. Original notices remain in the sources
 2026-12-19  Split standalone and OBS-managed launches. Monitor linked Windows
             process handles and reuse one controller instance per session.
 
+2026-12-19  Bound OBS connection retries, defer GUI and media workers,
+            and build Windows FFmpeg for H.264 and HEVC decoding.
+
 This modified program is distributed under the GNU Affero General Public
 License version 3 only with the additional OpenSSL permission in COPYING.
 No warranty is provided. Third-party components retain their own terms.

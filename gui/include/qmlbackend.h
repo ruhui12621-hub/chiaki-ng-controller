@@ -291,7 +291,7 @@ private:
     void retryObsConnection();
     void connectToHostImpl(int index, QString nickname);
     void updatePsnHosts();
-    void updatePsnHostsThread();
+    static QList<PsnHost> updatePsnHostsThread(QString token, uint32_t log_level);
     void updateAudioVolume();
     void resumeFromSleep();
     uint32_t getStreamShortcut() const;
@@ -305,6 +305,7 @@ private:
     const bool tray_mode;
     StreamSession *session = {};
     QThread *frame_thread = {};
+    QObject *frame_context = nullptr;
     QTimer *psn_reconnect_timer = {};
     QTimer *psn_auto_connect_timer = {};
     QTimer *wakeup_start_timer = {};
@@ -326,8 +327,8 @@ private:
     bool controller_mapping_default_mapping = false;
     bool controller_mapping_altered = false;
     bool updating_psn_hosts = false;
-    QFutureWatcher<void> psn_hosts_watcher;
-    QFuture<void> psn_hosts_future;
+    QFutureWatcher<QList<PsnHost>> psn_hosts_watcher;
+    QString listing_token;
     bool disable_zero_copy = false;
     QMutex hw_transfer_state_mutex;
     QSet<int> logged_hw_transfer_formats;

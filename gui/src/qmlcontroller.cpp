@@ -26,10 +26,17 @@ static QVector<QPair<uint32_t, Qt::Key>> key_map = {
 
 QmlController::QmlController(Controller *c, uint32_t shortcut, QObject *t, QObject *parent)
     : QObject(parent)
-    , target(t)
     , escape_shortcut(shortcut)
     , controller(c)
 {
+    setTarget(t);
+}
+
+void QmlController::setTarget(QObject *receiver)
+{
+    target = receiver;
+    if (!target || repeat_timer)
+        return;
     repeat_timer = new QTimer(this);
     connect(repeat_timer, &QTimer::timeout, this, [this]() {
         if (!repeat_running++)

@@ -22,7 +22,7 @@ public:
     bool isSteamVirtual() const;
     bool isDualSenseEdge() const;
     bool isPS() const;
-    void setTarget(QObject *receiver) { target = receiver; }
+    void setTarget(QObject *receiver);
     void setEscapeShortcut(uint32_t shortcut) { escape_shortcut = shortcut; };
     QString GetGUID() const;
     QString GetVIDPID() const;

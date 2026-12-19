@@ -15,8 +15,6 @@ DIST = Path("chiaki-ng-Win")
 LICENSES = DIST / "LICENSES"
 SOURCE = Path("windows-sources")
 REPO = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "ruhui12621-hub/chiaki-ng-controller")
-FFMPEG = "7adfbe40dcde598f93a6963d2f7b22cd75202ccc"
-FFBUILD = "867f5431a0f66defbbcc3e7e5cac7c9a9549b075"
 
 
 def git(path, *args):
@@ -97,7 +95,7 @@ def msys_packages(prefix, database):
     # Qt deployment also puts DLLs in plugins and QML subdirectories.
     dlls = {file.name.lower() for file in DIST.rglob("*.dll")}
     other = {"sdl2.dll", "sdl3.dll", "libhidapi.dll", "libcpp-steam-tools.dll"}
-    other.update(d for d in dlls if d.startswith(("avcodec-", "avutil-", "swresample-", "libplacebo-")))
+    other.update(d for d in dlls if d.startswith(("avcodec-", "avformat-", "avutil-", "swresample-", "libplacebo-")))
     remaining = dlls - other
     records = []
     versions = {}
@@ -160,12 +158,13 @@ def main():
         notices(Path(path.name[:-7]), path.name[:-7])
         shutil.copyfile(path, SOURCE / path.name)
         manifest.append(path.name)
-    ff, = Path(".").glob("ffmpeg-n*-win64-gpl-shared-*/LICENSE.txt")
-    notices(ff.parent, "FFmpeg-build")
+    notices(Path("ffmpeg-src"), "FFmpeg")
+    shutil.copytree("nv-headers/include/ffnvcodec", LICENSES / "nv-codec-headers")
+    for name in ("FFmpeg", "nv-codec-headers"):
+        shutil.copyfile(name + ".tar.gz", SOURCE / (name + ".tar.gz"))
+        manifest.append(name + ".tar.gz (see scripts/build-controller-ffmpeg.sh for revisions and patch)")
     versions, records = msys_packages(prefix, database)
     for name, project, ref in [
-        ("FFmpeg", "FFmpeg/FFmpeg", FFMPEG),
-        ("FFmpeg-Builds", "streetpea/FFmpeg-Builds", FFBUILD),
         ("OpenSSL", "openssl/openssl", "openssl-" + versions["mingw-w64-openssl"]),
         *[(module, "qt/" + module, "v" + versions["mingw-w64-qt6-" + module[2:]])
           for module in ("qtbase", "qtdeclarative", "qtsvg")],
@@ -201,7 +200,7 @@ SHA256SUMS in the source ZIP lists the included files.
     write(DIST / "THIRD-PARTY-NOTICES.txt", """Third-party software in the Windows build
 
 The original copyright and license texts are in LICENSES/. See SOURCE.txt
-for application and library sources. FFmpeg is the GPL v3 shared build.
+for application and library sources. FFmpeg is built as shared libraries under LGPL v2.1 or later.
 Qt is distributed as dynamically linked libraries. You may replace them
 with compatible versions and debug your modifications under their licenses.
 OpenSSL is provided under its own terms. See also the permission in COPYING.

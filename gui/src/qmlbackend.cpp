@@ -297,19 +297,28 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     qmlRegisterUncreatableType<QmlSettings>(uri, 1, 0, "ChiakiSettings", {});
     qmlRegisterUncreatableType<StreamSession>(uri, 1, 0, "ChiakiSession", {});
 
-    QObject *frame_obj = new QObject();
-    frame_thread = new QThread(frame_obj);
-    frame_thread->setObjectName("frame");
-    frame_thread->start();
-    frame_obj->moveToThread(frame_thread);
-
-    PsnConnectionWorker *worker = new PsnConnectionWorker;
-    worker->moveToThread(&psn_connection_thread);
-    connect(&psn_connection_thread, &QThread::finished, worker, &QObject::deleteLater);
-    connect(this, &QmlBackend::psnConnect, worker, &PsnConnectionWorker::ConnectPsnConnection);
-    connect(worker, &PsnConnectionWorker::resultReady, this, &QmlBackend::checkPsnConnection);
-    connect(&psn_hosts_watcher, &QFutureWatcher<void>::finished, [this]{ this->updating_psn_hosts = false; });
-    psn_connection_thread.start();
+    // The worker only consumes immutable inputs. Publish both maps on the GUI
+    // thread and discard stale replies when the profile or token changes.
+    connect(&psn_hosts_watcher, &QFutureWatcher<QList<PsnHost>>::finished, this, [this] {
+        updating_psn_hosts = false;
+        if (listing_token != this->settings->GetPsnAuthToken()) {
+            updatePsnHosts();
+            return;
+        }
+        const auto hosts = psn_hosts_watcher.result();
+        if (hosts.isEmpty())
+            return; // Keep a working list on a transient lookup error.
+        psn_hosts.clear();
+        psn_nickname_hosts.clear();
+        for (const auto &host : hosts) {
+            if (!psn_nickname_hosts.contains(host.GetName()))
+                psn_nickname_hosts.insert(host.GetName(), host);
+            if (host.IsPS5() ? this->settings->GetNicknameRegisteredHostRegistered(host.GetName())
+                             : this->settings->GetPS4RegisteredHostsRegistered() > 0)
+                psn_hosts.insert(host.GetDuid(), host);
+        }
+        emit hostsChanged();
+    });
 
     setConnectState(PsnConnectState::NotStarted);
     connect(settings_qml, &QmlSettings::audioVolumeChanged, this, &QmlBackend::updateAudioVolume);
@@ -607,15 +616,15 @@ void QmlBackend::tryLastPS5()
 
 QmlBackend::~QmlBackend()
 {
-    psn_hosts_future.waitForFinished();
     teardownSession();
 #ifdef CHIAKI_HAVE_WEBENGINE
     if(request_interceptor)
         request_interceptor->deleteLater();
 #endif
-    frame_thread->quit();
-    frame_thread->wait();
-    frame_thread->parent()->deleteLater();
+    if (frame_thread) {
+        frame_thread->quit();
+        frame_thread->wait();
+    }
     psn_connection_thread.quit();
     psn_connection_thread.wait();
 }
@@ -639,7 +648,7 @@ void QmlBackend::teardownSession()
     //    before we schedule its deletion below. Without this, deleteLater's
     //    asynchronous free races the frame thread reading `session`, which is the
     //    use-after-free crash in session->GetFfmpegDecoder().
-    if (QObject *frame_ctx = frame_thread ? frame_thread->parent() : nullptr) {
+    if (QObject *frame_ctx = frame_context) {
         QMetaObject::invokeMethod(frame_ctx, []() {}, Qt::BlockingQueuedConnection);
     }
 
@@ -728,6 +737,8 @@ QList<QmlController*> QmlBackend::qmlControllers() const
 void QmlBackend::profileChanged()
 {
     cancelObsConnection();
+    psn_hosts.clear();
+    psn_nickname_hosts.clear();
     QString profile = settings->GetCurrentProfile();
     Settings *settings_copy = new Settings(profile);
     if (settings->ControllerOnlyForced())
@@ -1242,44 +1253,54 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         stream->SetXboxHaptics(settings->xboxHaptics());
     });
 
-    connect(session, &StreamSession::FfmpegFrameAvailable, frame_thread->parent(), [this, use_opengl_renderer]() {
-        ChiakiFfmpegDecoder *decoder = session->GetFfmpegDecoder();
-        if (!decoder) {
-            qCCritical(chiakiGui) << "Session has no FFmpeg decoder";
-            return;
+    if (!video_disabled) {
+        if (!frame_thread) {
+            frame_thread = new QThread(this);
+            frame_thread->setObjectName("frame");
+            frame_context = new QObject;
+            frame_context->moveToThread(frame_thread);
+            connect(frame_thread, &QThread::finished, frame_context, &QObject::deleteLater);
+            frame_thread->start();
         }
-        int32_t frames_lost;
-        ChiakiFfmpegFrame frame = chiaki_ffmpeg_decoder_pull_frame(decoder, &frames_lost);
-        if (!frame.frame)
-            return;
-        logDecoderDeliveryStats(static_cast<qint64>(chiaki_time_now_monotonic_us()), frames_lost, frame.recovered);
-        logDecoderFramePtsStats(static_cast<qint64>(chiaki_time_now_monotonic_us()), frame.pts, frame.duration);
-        if (frame.recovered)
-            pending_recovered_frame.storeRelaxed(1);
+        connect(session, &StreamSession::FfmpegFrameAvailable, frame_context, [this, use_opengl_renderer]() {
+            ChiakiFfmpegDecoder *decoder = session->GetFfmpegDecoder();
+            if (!decoder) {
+                qCCritical(chiakiGui) << "Session has no FFmpeg decoder";
+                return;
+            }
+            int32_t frames_lost;
+            ChiakiFfmpegFrame frame = chiaki_ffmpeg_decoder_pull_frame(decoder, &frames_lost);
+            if (!frame.frame)
+                return;
+            logDecoderDeliveryStats(static_cast<qint64>(chiaki_time_now_monotonic_us()), frames_lost, frame.recovered);
+            logDecoderFramePtsStats(static_cast<qint64>(chiaki_time_now_monotonic_us()), frame.pts, frame.duration);
+            if (frame.recovered)
+                pending_recovered_frame.storeRelaxed(1);
 
-        const qint64 prepare_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-        if (!prepareFrameForPresentation(frame, use_opengl_renderer))
-        {
-            av_frame_free(&frame.frame);
-            return;
-        }
-        const qint64 prepare_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-        if (prepare_end_us >= prepare_begin_us && prepare_end_us - prepare_begin_us >= 5000) {
-            CHIAKI_NOISY_DEBUG().nospace()
-                << "[decode] prepare_frame_us=" << (prepare_end_us - prepare_begin_us)
-                << " pts=" << frame.pts;
-        }
+            const qint64 prepare_begin_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+            if (!prepareFrameForPresentation(frame, use_opengl_renderer))
+            {
+                av_frame_free(&frame.frame);
+                return;
+            }
+            const qint64 prepare_end_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+            if (prepare_end_us >= prepare_begin_us && prepare_end_us - prepare_begin_us >= 5000) {
+                CHIAKI_NOISY_DEBUG().nospace()
+                    << "[decode] prepare_frame_us=" << (prepare_end_us - prepare_begin_us)
+                    << " pts=" << frame.pts;
+            }
 
-        if (pending_recovered_frame.fetchAndStoreRelaxed(0) != 0) {
-            frame.recovered = true;
-        }
+            if (pending_recovered_frame.fetchAndStoreRelaxed(0) != 0) {
+                frame.recovered = true;
+            }
 
-        const qint64 delivery_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
-        QmlMainWindow *target_window = window;
-        QMetaObject::invokeMethod(target_window, [target_window, frame, frames_lost, delivery_us]() mutable {
-            target_window->presentFrame(frame, frames_lost, delivery_us);
+            const qint64 delivery_us = static_cast<qint64>(chiaki_time_now_monotonic_us());
+            QmlMainWindow *target_window = window;
+            QMetaObject::invokeMethod(target_window, [target_window, frame, frames_lost, delivery_us]() mutable {
+                target_window->presentFrame(frame, frames_lost, delivery_us);
+            });
         });
-    });
+    }
 
     StreamSession *session_for_connections = session;
     connect(session, &StreamSession::SessionQuit, this, [this, session_for_connections](ChiakiQuitReason reason, const QString &reason_str) {
@@ -1387,7 +1408,16 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
             setConnectState(PsnConnectState::RegisteringConsole);
         else
             setConnectState(PsnConnectState::InitiatingConnection);
-            emit psnConnect(session, session_info.duid, chiaki_target_is_ps5(session_info.target));
+
+        if (!psn_connection_thread.isRunning()) {
+            PsnConnectionWorker *worker = new PsnConnectionWorker;
+            worker->moveToThread(&psn_connection_thread);
+            connect(&psn_connection_thread, &QThread::finished, worker, &QObject::deleteLater);
+            connect(this, &QmlBackend::psnConnect, worker, &PsnConnectionWorker::ConnectPsnConnection);
+            connect(worker, &PsnConnectionWorker::resultReady, this, &QmlBackend::checkPsnConnection);
+            psn_connection_thread.start();
+        }
+        emit psnConnect(session, session_info.duid, chiaki_target_is_ps5(session_info.target));
     }
 }
 
@@ -2744,21 +2774,21 @@ void QmlBackend::updatePsnHosts()
         qCInfo(chiakiGui) << "Already updating psn hosts, skipping...";
         return;
     }
-    psn_hosts_future = QtConcurrent::run(&QmlBackend::updatePsnHostsThread, this);
-    psn_hosts_watcher.setFuture(psn_hosts_future);
+    listing_token = settings->GetPsnAuthToken();
+    if (listing_token.isEmpty())
+        return;
     updating_psn_hosts = true;
+    psn_hosts_watcher.setFuture(QtConcurrent::run(&QmlBackend::updatePsnHostsThread,
+                                                  listing_token, uint32_t(settings->GetLogLevelMask())));
 }
 
-void QmlBackend::updatePsnHostsThread()
+QList<PsnHost> QmlBackend::updatePsnHostsThread(QString psn_token, uint32_t log_level)
 {
-    QString psn_token = settings->GetPsnAuthToken();
-    if(psn_token.isEmpty())
-        return;
-
+    QList<PsnHost> hosts;
     ChiakiHolepunchDeviceInfo *device_info_ps5 = nullptr;
     size_t num_devices_ps5 = 0;
     ChiakiLog backend_log;
-    chiaki_log_init(&backend_log, settings->GetLogLevelMask(), chiaki_log_cb_print, nullptr);
+    chiaki_log_init(&backend_log, log_level, chiaki_log_cb_print, nullptr);
     for(int i = 0; i < PSN_DEVICES_TRIES; i++)
     {
         ChiakiErrorCode err = chiaki_holepunch_list_devices(psn_token.toUtf8().constData(), CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5, &device_info_ps5, &num_devices_ps5, &backend_log);
@@ -2772,7 +2802,8 @@ void QmlBackend::updatePsnHostsThread()
             else
             {
                 qCWarning(chiakiGui) << "Failed to get PS5 devices after max tries: " << PSN_DEVICES_TRIES;
-                num_devices_ps5 = 0;
+                if (device_info_ps5) chiaki_holepunch_free_device_list(&device_info_ps5);
+                return {};
             }
         }
         break;
@@ -2786,27 +2817,12 @@ void QmlBackend::updatePsnHostsThread()
         QByteArray duid_bytes(reinterpret_cast<char*>(dev.device_uid), sizeof(dev.device_uid));
         QString duid = QString(duid_bytes.toHex());
         QString name = QString(dev.device_name);
-        bool ps5 = true;
-        PsnHost psn_host(duid, name, ps5);
-        if(!psn_nickname_hosts.contains(name))
-            psn_nickname_hosts.insert(name, psn_host);
-	    if(!psn_hosts.contains(duid) && settings->GetNicknameRegisteredHostRegistered(name))
-		    psn_hosts.insert(duid, psn_host);
+        hosts.append(PsnHost(duid, name, true));
     }
-    QByteArray duid_bytes(32, 'A');
-    QString duid = QString(duid_bytes.toHex());
-    QString name = QString("Main PS4 Console");
-    bool ps5 = false;
-    PsnHost psn_host(duid, name, ps5);
-    if(!psn_nickname_hosts.contains(name))
-        psn_nickname_hosts.insert(name, psn_host);
-    if(!psn_hosts.contains(duid) && (settings->GetPS4RegisteredHostsRegistered() > 0))
-        psn_hosts.insert(duid, psn_host);
-
-    emit hostsChanged();
-    qCInfo(chiakiGui) << "Updated PSN hosts";
-    if(device_info_ps5)
+    hosts.append(PsnHost(QString(QByteArray(32, 'A').toHex()), QStringLiteral("Main PS4 Console"), false));
+    if (device_info_ps5)
         chiaki_holepunch_free_device_list(&device_info_ps5);
+    return hosts;
 }
 
 void QmlBackend::refreshPsnToken()

@@ -73,6 +73,14 @@ jobs:
           pip install protobuf
           pacman -S git make unzip zip --noconfirm
 
+      - name: Test managed retries and existing haptics behavior
+        run: |
+          set -e
+          for test in obsretry xboxhaptics; do
+            g++ -std=c++17 -Igui/include test/$test.cpp -o "$test.exe"
+            ./"$test.exe"
+          done
+
       - name: Test projector named pipe, touch, button merge and release
         run: |
           gcc -Ilib/include -c lib/src/controller.c -o controller-test.o
@@ -85,15 +93,8 @@ jobs:
         env:
           LIBPLACEBO_VERSION: ${{ inputs.libplacebo_version || '3be579e6c7f6b421d9ac3ab4860edc437c50b3eb' }}
 
-      - name: Setup ffmpeg
-        run: |
-          curl -fL --retry 3 -O https://github.com/streetpea/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip
-          # Only distribute the binary that matches the recorded FFmpeg source revision.
-          echo 'ebf76dbec4e697bd71390c9e448487580020d3854422ed13544992b245b5c249  ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip' | sha256sum -c -
-          unzip ffmpeg-n9.0-latest-win64-gpl-shared-9.0.zip
-          cp -a "ffmpeg-n9.0-latest-win64-gpl-shared-9.0/bin/." "$MINGW_PREFIX"/bin
-          cp -a "ffmpeg-n9.0-latest-win64-gpl-shared-9.0/include/." "$MINGW_PREFIX"/include
-          cp -a "ffmpeg-n9.0-latest-win64-gpl-shared-9.0/lib/." "$MINGW_PREFIX"/lib
+      - name: Build FFmpeg for H.264 and HEVC
+        run: bash scripts/build-controller-ffmpeg.sh
 
       - name: Build sdl2-compat
         run: |
