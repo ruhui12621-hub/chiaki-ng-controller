@@ -14,7 +14,7 @@ import zipfile
 DIST = Path("chiaki-ng-Win")
 LICENSES = DIST / "LICENSES"
 SOURCE = Path("windows-sources")
-REPO = "https://github.com/ruhui12621-hub/chiaki-ng"
+REPO = "https://github.com/" + os.environ.get("GITHUB_REPOSITORY", "ruhui12621-hub/chiaki-ng-controller")
 FFMPEG = "7adfbe40dcde598f93a6963d2f7b22cd75202ccc"
 FFBUILD = "867f5431a0f66defbbcc3e7e5cac7c9a9549b075"
 
@@ -181,7 +181,8 @@ def main():
     archive = f"chiaki-ng-windows-source-{sha}-{build}.zip"
     write(DIST / "SOURCE.txt", f"""Unofficial Windows build by ruhui12621-hub
 Commit: {REPO}/tree/{sha}
-Source archive: {REPO}/releases/download/windows-source-archive/{archive}
+Source archive: {archive}
+Download the windows-source artifact at {REPO}/actions/runs/{os.environ["GITHUB_RUN_ID"]}
 License: see COPYING, including the additional OpenSSL permission.
 Changes: see MODIFICATIONS.txt. Third-party terms: see THIRD-PARTY-NOTICES.txt.
 
