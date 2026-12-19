@@ -73,6 +73,12 @@ jobs:
           pip install protobuf
           pacman -S git make unzip zip --noconfirm
 
+      - name: Test projector named pipe, touch, button merge and release
+        run: |
+          gcc -Ilib/include -c lib/src/controller.c -o controller-test.o
+          g++ -std=c++17 -Ilib/include -Igui/include test/projectorinput.cpp controller-test.o $(pkg-config --cflags --libs Qt6Network Qt6Core) -o projector-test.exe
+          ./projector-test.exe
+
       - name: Build libbplacebo
         run: |
           scripts/build-libplacebo-windows.sh

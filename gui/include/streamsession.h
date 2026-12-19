@@ -221,6 +221,10 @@ class StreamSession : public QObject
 		bool rumble_haptics_on;
 		float PS_TOUCHPAD_MAX_X, PS_TOUCHPAD_MAX_Y;
 		ChiakiControllerState keyboard_state;
+#ifdef Q_OS_WIN
+		ChiakiControllerState projector_state;
+		QObject *projector_input = nullptr;
+#endif
 		ChiakiControllerState touch_state;
 		QMap<int, uint8_t> touch_tracker;
 		int8_t mouse_touch_id;

@@ -8,6 +8,12 @@ With video disabled the client requests the lowest desktop preset (360p, 30 fps,
 
 For native PS5 haptics on Windows, connect a DualSense via USB and leave its audio device enabled. Native feedback, adaptive triggers, background controller input and the inherited channel fix are enabled by default. True Haptics Intensity starts at 100%. Ordinary rumble is a fallback when native output is unavailable.
 
+## OBS fullscreen controls on Windows
+
+Connect to the console, then move the mouse over a fullscreen projector in [OBS Studio](https://github.com/ruhui12621-hub/obs-studio) 33.0.3-ruhui.6 or later. Drag on the image to swipe. Hold PS for a long press or use Create, Touchpad and Options. The toolbar hides after three seconds. Windowed projectors and Multiview retain the usual OBS controls.
+
+The receiver listens on a user-restricted local named pipe during a session. A disconnect or missing heartbeat releases projector input independently of gamepad state.
+
 ## Remote Play Haptics Decoding Fix
 
 In **Settings → Controllers**, find **Remote Play Haptics Decoding Fix** between **Rumble Haptics** and **True Haptics Intensity**. It defaults to **on** and preserves your previous choice if you upgraded. Turn it off to compare with upstream processing.

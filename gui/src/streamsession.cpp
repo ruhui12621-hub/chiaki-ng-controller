@@ -22,6 +22,7 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <projectorinput.h>
 #endif
 
 #define SETSU_UPDATE_INTERVAL_MS 4
@@ -520,6 +521,16 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	}
 
 	chiaki_controller_state_set_idle(&keyboard_state);
+#ifdef Q_OS_WIN
+	chiaki_controller_state_set_idle(&projector_state);
+	connect(this, &StreamSession::ConnectedChanged, this, [this]{
+		delete projector_input;
+		projector_input = nullptr;
+		if(connected)
+			projector_input = new ProjectorInput(this, projector_state, PS_TOUCHPAD_MAX_X, PS_TOUCHPAD_MAX_Y,
+				[this]{ SendFeedbackState(); });
+	}, Qt::QueuedConnection);
+#endif
 	chiaki_controller_state_set_idle(&touch_state);
 	touch_tracker=QMap<int, uint8_t>();
 	mouse_touch_id=-1;
@@ -723,6 +734,10 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 
 StreamSession::~StreamSession()
 {
+#ifdef Q_OS_WIN
+	delete projector_input;
+	projector_input = nullptr;
+#endif
 	mic_active.storeRelaxed(false);
 	StopAudioOutDrainThread();
 	if(audio_out)
@@ -1295,6 +1310,9 @@ void StreamSession::DpadSendFeedbackState()
 #endif
 	chiaki_controller_state_or(&state, &state, &keyboard_state);
 	chiaki_controller_state_or(&state, &state, &touch_state);
+#ifdef Q_OS_WIN
+	chiaki_controller_state_or(&state, &state, &projector_state);
+#endif
 
 	if(input_block)
 	{
@@ -1351,6 +1369,9 @@ void StreamSession::SendFeedbackState()
 #endif
 	chiaki_controller_state_or(&state, &state, &keyboard_state);
 	chiaki_controller_state_or(&state, &state, &touch_state);
+#ifdef Q_OS_WIN
+	chiaki_controller_state_or(&state, &state, &projector_state);
+#endif
 
 	if(input_block)
 	{
