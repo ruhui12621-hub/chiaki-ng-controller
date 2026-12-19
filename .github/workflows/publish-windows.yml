@@ -33,8 +33,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          run=$(gh api "repos/$GH_REPO/actions/workflows/build-msys2.yml/runs?branch=main&status=success&per_page=1" \
-            --jq '.workflow_runs[0] | select(.head_repository.full_name == .repository.full_name) | [.id,.head_sha] | @tsv')
+          # A delayed push event can finish after a manual build of a newer commit.
+          run=$(gh api "repos/$GH_REPO/actions/workflows/build-msys2.yml/runs?branch=main&status=success&per_page=100" \
+            --jq '[.workflow_runs[] | select(.head_repository.full_name == .repository.full_name)] | max_by([.head_commit.timestamp,.id]) | [.id,.head_sha] | @tsv')
           read -r id sha <<< "$run"
           [[ "$id" =~ ^[0-9]+$ && "$sha" =~ ^[0-9a-f]{40}$ ]]
           echo "Build $id at $sha"
