@@ -366,6 +366,8 @@ class Settings : public QObject
 		bool GetVulkanDeferredSwap() const { return settings.value("settings/vulkan_deferred_swap", false).toBool(); }
 		void SetVulkanDeferredSwap(bool enabled) { settings.setValue("settings/vulkan_deferred_swap", enabled); }
 
+		QString GetLastPS5() const { return settings.value("settings/last_connected_ps5").toString(); }
+		void SetLastPS5(const QString &mac) { settings.setValue("settings/last_connected_ps5", mac); }
 		WindowType GetWindowType() const;
 		void SetWindowType(WindowType type);
 

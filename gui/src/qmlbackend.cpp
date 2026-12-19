@@ -312,17 +312,8 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
 
     setConnectState(PsnConnectState::NotStarted);
     connect(settings_qml, &QmlSettings::audioVolumeChanged, this, &QmlBackend::updateAudioVolume);
-    connect(settings_qml, &QmlSettings::placeboChanged, window, &QmlMainWindow::updatePlacebo);
-        connect(settings_qml,
-            &QmlSettings::vSyncEnabledChanged,
-            window,
-            &QmlMainWindow::updateVSync,
-            Qt::QueuedConnection);
-    connect(settings_qml,
-            &QmlSettings::vulkanDeferredSwapChanged,
-            window,
-            &QmlMainWindow::updateVulkanDeferredSwap,
-            Qt::QueuedConnection);
+    if (window)
+        attachWindow(window);
     connect(settings_qml, &QmlSettings::streamMenuEnabledChanged, this, &QmlBackend::updateStreamShortcut);
     connect(settings_qml, &QmlSettings::streamMenuShortcut1Changed, this, &QmlBackend::updateStreamShortcut);
     connect(settings_qml, &QmlSettings::streamMenuShortcut2Changed, this, &QmlBackend::updateStreamShortcut);
@@ -337,16 +328,15 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     setDiscoveryEnabled(true);
     connect(ControllerManager::GetInstance(), &ControllerManager::AvailableControllersUpdated, this, &QmlBackend::updateControllers);
     connect(settings_qml, &QmlSettings::allowJoystickBackgroundEventsChanged, this, &QmlBackend::setAllowJoystickBackgroundEvents);
-    connect(window, &QmlMainWindow::activeChanged, this, &QmlBackend::setIsAppActive);
     connect(this, &QmlBackend::sessionChanged, this, &QmlBackend::setIsAppActive);
     setAllowJoystickBackgroundEvents();
     setIsAppActive();
-    ControllerManager::GetInstance()->SetIsAppActive(window->isActive());
     updateControllers();
     updateControllerMappings();
     connect(settings, &Settings::ControllerMappingsUpdated, this, &QmlBackend::updateControllerMappings);
     connect(this, &QmlBackend::controllersChanged, this, &QmlBackend::updateControllerMappings);
-    auto_connect_mac = settings->GetAutoConnectHost().GetServerMAC();
+    if (window)
+        auto_connect_mac = settings->GetAutoConnectHost().GetServerMAC();
     auto_connect_nickname = settings->GetAutoConnectHost().GetServerNickname();
     psn_auto_connect_timer = new QTimer(this);
     psn_auto_connect_timer->setSingleShot(true);
@@ -504,6 +494,63 @@ bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_
     return frame_has_planes(frame.frame);
 }
 
+void QmlBackend::attachWindow(QmlMainWindow *main_window)
+{
+    window = main_window;
+    connect(settings_qml, &QmlSettings::placeboChanged, window, &QmlMainWindow::updatePlacebo);
+    connect(settings_qml,
+            &QmlSettings::vSyncEnabledChanged,
+            window,
+            &QmlMainWindow::updateVSync,
+            Qt::QueuedConnection);
+    connect(settings_qml,
+            &QmlSettings::vulkanDeferredSwapChanged,
+            window,
+            &QmlMainWindow::updateVulkanDeferredSwap,
+            Qt::QueuedConnection);
+    connect(window, &QmlMainWindow::activeChanged, this, &QmlBackend::setIsAppActive);
+    for (auto *controller : controllers)
+        controller->setTarget(window);
+    setIsAppActive();
+}
+
+bool QmlBackend::connectedPS5() const
+{
+    return session && session->IsConnected() && chiaki_target_is_ps5(session_info.target);
+}
+
+bool QmlBackend::tryLastPS5(bool allow_remote)
+{
+    if (session || !(settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED))
+        return true;
+
+    QString mac = settings->GetLastPS5();
+    if (mac.isEmpty()) {
+        // Upgrades have no history. Only infer a target if unambiguous.
+        for (const auto &host : settings->GetRegisteredHosts()) {
+            if (!chiaki_target_is_ps5(host.GetTarget()))
+                continue;
+            if (!mac.isEmpty())
+                return true;
+            mac = host.GetServerMAC().ToString();
+        }
+    }
+    if (mac.isEmpty())
+        return true;
+
+    const int local = discovery_manager.GetHosts().size();
+    const int count = local + settings->GetManualHosts().size() + psn_hosts.size();
+    for (int i = 0; i < (allow_remote ? count : local); ++i) {
+        auto server = displayServerAt(i);
+        if (!server.valid || !server.registered || !server.IsPS5()
+            || server.registered_host.GetServerMAC().ToString() != mac)
+            continue;
+        connectToHost(i, server.registered_host.GetServerNickname());
+        return true;
+    }
+    return false;
+}
+
 QmlBackend::~QmlBackend()
 {
     teardownSession();
@@ -643,7 +690,8 @@ void QmlBackend::profileChanged()
     window->setSettings(settings);
     setDiscoveryEnabled(true);
 
-    auto_connect_mac = settings->GetAutoConnectHost().GetServerMAC();
+    if (window)
+        auto_connect_mac = settings->GetAutoConnectHost().GetServerMAC();
     auto_connect_nickname = settings->GetAutoConnectHost().GetServerNickname();
     psn_reconnect_timer->deleteLater();
     psn_auto_connect_timer->deleteLater();
@@ -760,7 +808,7 @@ void QmlBackend::checkNickname(QString nickname)
 void QmlBackend::setConnectState(PsnConnectState connect_state)
 {
     psn_connect_state = connect_state;
-    if(connect_state == PsnConnectState::ConnectFailed)
+    if(window && connect_state == PsnConnectState::ConnectFailed)
     {
         if(!this->settings->GetGeometry().isEmpty())
         {
@@ -970,7 +1018,8 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
     }
 
     session_info = connect_info;
-    window->setStreamMaxFPS(connect_info.video_profile.max_fps);
+    if (window)
+        window->setStreamMaxFPS(connect_info.video_profile.max_fps);
     disable_zero_copy = !settings->GetUseZeroCopy();
     {
         QMutexLocker locker(&hw_transfer_state_mutex);
@@ -1082,7 +1131,7 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
 #endif
     }
     fallbackVulkanDecoderForOpenGL();
-    if (session_info.hw_decoder == "vulkan") {
+    if (window && session_info.hw_decoder == "vulkan") {
         session_info.hw_device_ctx = window->vulkanHwDeviceCtx();
         if (!session_info.hw_device_ctx)
         {
@@ -1227,8 +1276,11 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         if (session != session_for_connections)
             return;
 
-        if (session_for_connections->IsConnected())
+        if (session_for_connections->IsConnected()) {
+            if (chiaki_target_is_ps5(session_info.target) && !session_info.registered_mac.isEmpty())
+                settings->SetLastPS5(session_info.registered_mac);
             setDiscoveryEnabled(false);
+        }
     });
     chiaki_log_mutex.lock();
     chiaki_log_ctx = session->GetChiakiLog();
@@ -1540,7 +1592,9 @@ void QmlBackend::setWebEngineHints(QQuickWebEngineProfile *profile)
 
 void QmlBackend::connectToHost(int index, QString nickname)
 {
-    window->setWindowAdjustable(false);
+    const bool video = !(settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED);
+    if (window && video)
+        window->setWindowAdjustable(false);
     auto server = displayServerAt(index);
     if (!server.valid)
         return;
@@ -1559,7 +1613,8 @@ void QmlBackend::connectToHost(int index, QString nickname)
         if(!sendWakeup(wake_host, wake_regist_key, wake_ps5))
         {
             qCWarning(chiakiGui) << "Couldn't wakeup server";
-            window->setWindowAdjustable(true);
+            if (window && video)
+                window->setWindowAdjustable(true);
             return;
         }
         if(nickname.isEmpty())
@@ -1576,7 +1631,8 @@ void QmlBackend::connectToHost(int index, QString nickname)
     }
 
     bool fullscreen = false, zoom = false, stretch = false;
-    switch (settings->GetWindowType()) {
+    const auto type = video ? settings->GetWindowType() : WindowType::SelectedResolution;
+    switch (type) {
     case WindowType::SelectedResolution:
         break;
     case WindowType::CustomResolution:
@@ -1595,7 +1651,8 @@ void QmlBackend::connectToHost(int index, QString nickname)
     default:
         break;
     }
-    emit windowTypeUpdated(settings->GetWindowType());
+    if (video)
+        emit windowTypeUpdated(settings->GetWindowType());
 
     resume_session = false;
     if(server.duid.isEmpty())
@@ -1614,6 +1671,7 @@ void QmlBackend::connectToHost(int index, QString nickname)
                 fullscreen,
                 zoom,
                 stretch);
+        info.registered_mac = server.registered_host.GetServerMAC().ToString();
         createSession(info);
     }
     else
@@ -1631,6 +1689,7 @@ void QmlBackend::connectToHost(int index, QString nickname)
                 fullscreen,
                 zoom,
                 stretch);
+        info.registered_mac = server.registered_host.GetServerMAC().ToString();
 
         QString expiry_s = settings->GetPsnAuthTokenExpiry();
         QString refresh = settings->GetPsnRefreshToken();
@@ -1859,7 +1918,7 @@ void QmlBackend::setAllowJoystickBackgroundEvents()
 
 void QmlBackend::setIsAppActive()
 {
-    ControllerManager::GetInstance()->SetIsAppActive(window->isActive());
+    ControllerManager::GetInstance()->SetIsAppActive(window && window->isActive());
 }
 
 uint32_t QmlBackend::getStreamShortcut() const
@@ -2382,7 +2441,7 @@ void QmlBackend::updateDiscoveryHosts()
 
 void QmlBackend::prepareStartupPresentation(bool present_warmup)
 {
-    if (!window)
+    if (!window || (session_info.audio_video_disabled & CHIAKI_VIDEO_DISABLED))
         return;
 
     const auto &connect_info = session_info;
@@ -2394,7 +2453,7 @@ void QmlBackend::prepareStartupPresentation(bool present_warmup)
 
 void QmlBackend::applyStartupWindowSizing()
 {
-    if (!window)
+    if (!window || (session_info.audio_video_disabled & CHIAKI_VIDEO_DISABLED))
         return;
 
     const auto &connect_info = session_info;

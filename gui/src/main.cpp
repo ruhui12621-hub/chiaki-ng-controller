@@ -20,6 +20,9 @@ int main(int argc, char *argv[]) { return real_main(argc, argv); }
 #include <discoverymanager.h>
 #include <qmlmainwindow.h>
 #include <QApplication>
+#ifdef Q_OS_WIN
+#include <controllertray.h>
+#endif
 #include <QtTypes>
 
 #ifdef CHIAKI_ENABLE_CLI
@@ -346,6 +349,15 @@ int real_main(int argc, char *argv[])
 
 int RunMain(QGuiApplication &app, Settings *settings, bool exit_app_on_stream_exit)
 {
+#ifdef Q_OS_WIN
+	if (!exit_app_on_stream_exit && (settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED)
+		&& QSystemTrayIcon::isSystemTrayAvailable())
+	{
+		app.setQuitOnLastWindowClosed(false);
+		ControllerTray controller(settings);
+		return app.exec();
+	}
+#endif
 	QmlMainWindow main_window(settings, exit_app_on_stream_exit);
 	main_window.show();
 	return app.exec();

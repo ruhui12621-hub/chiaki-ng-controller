@@ -113,6 +113,9 @@ public:
     Q_ENUM(PsnConnectState);
     QmlBackend(Settings *settings, QmlMainWindow *window);
     ~QmlBackend();
+    void attachWindow(QmlMainWindow *main_window);
+    bool tryLastPS5(bool allow_remote);
+    bool connectedPS5() const;
 
     QmlMainWindow *qmlWindow() const;
     QmlSettings *qmlSettings() const;

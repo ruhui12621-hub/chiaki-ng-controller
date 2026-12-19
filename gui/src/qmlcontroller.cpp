@@ -133,6 +133,8 @@ void QmlController::sendKey(Qt::Key key, Qt::KeyboardModifiers modifiers)
     // With the OpenGL renderer the stream menu and session dialogs are separate top-level
     // QML windows, so navigation keys go to whichever of those has focus. Shortcuts
     // (Ctrl+O toggles the stream menu) are handled by the main window.
+    if (!target)
+        return;
     QObject *receiver = target;
     if (modifiers == Qt::NoModifier) {
         if (auto *focus_window = qobject_cast<QQuickWindow *>(QGuiApplication::focusWindow()))

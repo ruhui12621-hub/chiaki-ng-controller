@@ -8,6 +8,12 @@ With video disabled the client requests the lowest desktop preset (360p, 30 fps,
 
 For native PS5 haptics on Windows, connect a DualSense via USB and leave its audio device enabled. Native feedback, adaptive triggers, background controller input and the inherited channel fix are enabled by default. True Haptics Intensity starts at 100%. Ordinary rumble is a fallback when native output is unavailable.
 
+## Windows controller tray
+
+With video disabled, start chiaki-ng once. It waits in the notification area without creating the main window or renderer. Click its icon to open the UI. Closing the window hides it. Use the tray menu to quit manually. Connecting in this mode leaves the window size alone.
+
+When OBS Studio is already running or starts in the same Windows session, chiaki-ng looks for the last successfully connected PS5 in this profile. With no history it can use a single registered PS5. If several are registered, connect manually once. LAN discovery takes priority. After three consecutive seconds without OBS, chiaki-ng asks the connected PS5 to enter rest mode and exits, leaving PadForge alone. This also applies if OBS crashes. Start chiaki-ng again for the next session.
+
 ## OBS fullscreen controls on Windows
 
 Connect to the console, then move the mouse over a fullscreen projector in [OBS Studio](https://github.com/ruhui12621-hub/obs-studio) 33.0.3-ruhui.6 or later. Drag on the image to swipe. Hold PS for a long press or use Create, Touchpad and Options. The toolbar hides after three seconds. Windowed projectors and Multiview retain the usual OBS controls.

@@ -2527,11 +2527,11 @@ private:
     QWindow *window = {};
 };
 
-QmlMainWindow::QmlMainWindow(Settings *settings, bool exit_app_on_stream_exit)
+QmlMainWindow::QmlMainWindow(Settings *settings, bool exit_app_on_stream_exit, QmlBackend *existing)
     : QWindow()
     , settings(settings)
 {
-    init(settings, exit_app_on_stream_exit);
+    init(settings, exit_app_on_stream_exit, existing);
 }
 
 QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
@@ -2543,7 +2543,7 @@ QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
     init(connect_info.settings);
     backend->createSession(connect_info);
 
-    if (connect_info.fullscreen || connect_info.zoom || connect_info.stretch)
+    if (!(connect_info.audio_video_disabled & CHIAKI_VIDEO_DISABLED) && (connect_info.fullscreen || connect_info.zoom || connect_info.stretch))
         fullscreenTime();
     if (connect_info.zoom)
         setVideoMode(VideoMode::Zoom);
@@ -4832,7 +4832,7 @@ void QmlMainWindow::doneOpenGLContextCurrent()
     }, Qt::BlockingQueuedConnection);
 }
 
-void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit)
+void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit, QmlBackend *existing)
 {
     bypass_frame_queue = settings->GetDirectFrameMapping();
     render_backend = settings->GetRenderBackend();
@@ -5156,7 +5156,14 @@ renderer_backend_ready:
         qml_engine->setIncubationController(quick_window->incubationController());
     connect(qml_engine, &QQmlEngine::quit, this, &QWindow::close);
 
-    backend = new QmlBackend(settings, this);
+    if (existing) {
+        backend = existing;
+        backend->attachWindow(this);
+        session = backend->qmlSession();
+        stream_session_active.storeRelease(session ? 1 : 0);
+    } else {
+        backend = new QmlBackend(settings, this);
+    }
     stats_overlay_widget = new StatsOverlayWidget(this, backend);
     connect(backend, &QmlBackend::sessionChanged, this, [this, exit_app_on_stream_exit](StreamSession *s) {
         const bool preserve_startup_warmup = s && startup_warmup_preserve_next_session_change;
@@ -5264,7 +5271,7 @@ renderer_backend_ready:
             quick_need_render.storeRelaxed(1);
             setStreamMaxFPS(60);
             setStreamWindowAdjustable(false);
-            if(qEnvironmentVariable("XDG_CURRENT_DESKTOP") != "gamescope")
+            if(isVisible() && qEnvironmentVariable("XDG_CURRENT_DESKTOP") != "gamescope")
             {
                 if(!this->settings->GetGeometry().isEmpty())
                 {

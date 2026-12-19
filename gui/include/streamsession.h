@@ -83,6 +83,7 @@ class SdeckHapticsWorker;
 		ChiakiTarget target;
 		QString host;
 		QString nickname;
+		QString registered_mac;
 		QByteArray regist_key;
 		QByteArray morning;
 		QString initial_login_pin;
