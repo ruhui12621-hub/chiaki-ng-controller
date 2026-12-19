@@ -679,6 +679,8 @@ void QmlBackend::profileChanged()
 {
     QString profile = settings->GetCurrentProfile();
     Settings *settings_copy = new Settings(profile);
+    if (settings->ControllerOnlyForced())
+        settings_copy->ForceControllerOnly();
     if(settings_allocd)
         settings->deleteLater();
     settings_allocd = true;

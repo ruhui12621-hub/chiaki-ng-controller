@@ -10,9 +10,11 @@ For native PS5 haptics on Windows, connect a DualSense via USB and leave its aud
 
 ## Windows controller tray
 
-With video disabled, start chiaki-ng once. It waits in the notification area without creating the main window or renderer. Click its icon to open the UI. Closing the window hides it. Use the tray menu to quit manually. Connecting in this mode leaves the window size alone.
+In ChiakiForge, OBS starts Chiaki with `--controller-only --parent-pid <OBS PID>`. With separate installations set `CHIAKI_CONTROLLER_EXE` to the absolute path of chiaki.exe before starting OBS 33.0.3-ruhui.7 or later. The audio/video override applies only to that run. The tray icon opens the UI on demand. Controller-only connections keep the current window size.
 
-When OBS Studio is already running or starts in the same Windows session, chiaki-ng looks for the last successfully connected PS5 in this profile. With no history it can use a single registered PS5. If several are registered, connect manually once. LAN discovery takes priority. After three consecutive seconds without OBS, chiaki-ng asks the connected PS5 to enter rest mode and exits, leaving PadForge alone. This also applies if OBS crashes. Start chiaki-ng again for the next session.
+OBS-managed sessions connect to the last successfully connected PS5, preferring LAN discovery. A single registered PS5 can be selected without history. With multiple consoles, select one manually first. Windows process handles track linked OBS instances, including crashes. Three seconds after the last one exits, Chiaki asks the connected PS5 to enter rest mode and exits without touching PadForge.
+
+Start chiaki.exe yourself for independent play. In controller mode click the tray icon to connect manually. Closing the window hides it. Use the tray menu to quit. Starting OBS later leaves a running independent instance alone.
 
 ## OBS fullscreen controls on Windows
 

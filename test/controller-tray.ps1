@@ -14,27 +14,36 @@ function Assert-TrayRunning {
     if ($app.MainWindowHandle -ne 0) { throw "Unexpected visible window" }
 
 }
+function Start-Linked([int]$owner) {
+    Start-Process -FilePath "./chiaki-ng-Win/chiaki.exe" -ArgumentList "--controller-only", "--parent-pid", "$owner" -PassThru
+}
 try {
-    $app = Start-Process -FilePath "./chiaki-ng-Win/chiaki.exe" -PassThru
-    Start-Sleep -Seconds 5
-    Assert-TrayRunning
+    $bad = Start-Linked $PID
+    if (!$bad.WaitForExit(10000) -or $bad.ExitCode -eq 0) { throw "Accepted unrelated PID" }
     $one = Start-TestObs
-    Start-Sleep -Seconds 3
+    $app = Start-Linked $one.Id
+    Start-Sleep -Seconds 4
     Assert-TrayRunning
     $two = Start-TestObs
+    $extra = Start-Linked $two.Id
+    if (!$extra.WaitForExit(10000) -or $extra.ExitCode -ne 0) { throw "Duplicate controller instance" }
     $one.Kill()
     Start-Sleep -Seconds 5
     Assert-TrayRunning
     $two.Kill()
-    if (!$app.WaitForExit(12000) -or $app.ExitCode -ne 0) { throw "Failed to exit after OBS" }
-    $three = Start-TestObs
+    if (!$app.WaitForExit(12000) -or $app.ExitCode -ne 0) { throw "Failed to exit after last linked OBS" }
+
     $app = Start-Process -FilePath "./chiaki-ng-Win/chiaki.exe" -PassThru
+    Start-Sleep -Seconds 4
+    Assert-TrayRunning
+    $three = Start-TestObs
+    $extra = Start-Linked $three.Id
+    if (!$extra.WaitForExit(10000)) { throw "Duplicate standalone session" }
+    $three.Kill()
     Start-Sleep -Seconds 5
     Assert-TrayRunning
-    $three.Kill()
-    if (!$app.WaitForExit(12000) -or $app.ExitCode -ne 0) { throw "Failed with OBS already running" }
 } finally {
-    foreach ($proc in @($one, $two, $three, $app)) {
+    foreach ($proc in @($bad, $one, $two, $three, $extra, $app)) {
         if ($proc -and !$proc.HasExited) { $proc.Kill() }
     }
 }

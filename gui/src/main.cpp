@@ -198,6 +198,12 @@ int real_main(int argc, char *argv[])
 	QCommandLineOption opengl_option("opengl", "Switch the renderer to OpenGL from now on, for systems where Vulkan shows a blank window or crashes (switch back under Settings > Video > Renderer Backend).");
 	parser.addOption(opengl_option);
 
+#ifdef Q_OS_WIN
+	QCommandLineOption controller_option("controller-only", "Disable game audio and video for this run.");
+	QCommandLineOption parent_option("parent-pid", "Follow this OBS process in controller mode.", "pid");
+	parser.addOption(controller_option);
+	parser.addOption(parent_option);
+#endif
 	parser.process(app);
 	QStringList args = parser.positionalArguments();
 
@@ -220,6 +226,17 @@ int real_main(int argc, char *argv[])
 		active_settings->Sync();
 	}
 
+#ifdef Q_OS_WIN
+	if (parser.isSet(parent_option) || parser.isSet(controller_option)) {
+		const auto pid = parser.value(parent_option).toUInt();
+		if (!args.isEmpty() || exit_app_on_stream_exit ||
+			(parser.isSet(parent_option) && (!pid || !openObs(pid))))
+			return 1;
+		Settings *active = use_alt_settings ? &alt_settings : &settings;
+		active->ForceControllerOnly();
+		return runControllerTray(app, active, pid);
+	}
+#endif
 	if(args.length() == 0)
 		return RunMain(app, use_alt_settings ? &alt_settings : &settings, exit_app_on_stream_exit);
 
@@ -353,9 +370,7 @@ int RunMain(QGuiApplication &app, Settings *settings, bool exit_app_on_stream_ex
 	if (!exit_app_on_stream_exit && (settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED)
 		&& QSystemTrayIcon::isSystemTrayAvailable())
 	{
-		app.setQuitOnLastWindowClosed(false);
-		ControllerTray controller(settings);
-		return app.exec();
+		return runControllerTray(app, settings, 0);
 	}
 #endif
 	QmlMainWindow main_window(settings, exit_app_on_stream_exit);

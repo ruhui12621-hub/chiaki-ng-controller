@@ -5,41 +5,36 @@
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <memory>
+#include <iterator>
 #include <windows.h>
-#include <tlhelp32.h>
+#include <QWinEventNotifier>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QFileInfo>
+#include <QSet>
+#include <QLockFile>
+#include <QStandardPaths>
+#include <QDir>
 
 namespace {
-enum class ObsState { Unknown, Running, Absent };
+using WinHandle = std::unique_ptr<void, decltype(&CloseHandle)>;
 
-ObsState queryObs()
+WinHandle openObs(DWORD pid)
 {
-    DWORD desktop;
-    if (!ProcessIdToSessionId(GetCurrentProcessId(), &desktop))
-        return ObsState::Unknown;
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE)
-        return ObsState::Unknown;
-    PROCESSENTRY32W entry{};
-    entry.dwSize = sizeof(entry);
-    ObsState result = ObsState::Absent;
-    BOOL more = Process32FirstW(snapshot, &entry);
-    while (more) {
-        if (!_wcsicmp(entry.szExeFile, L"obs64.exe") || !_wcsicmp(entry.szExeFile, L"obs32.exe")
-            || !_wcsicmp(entry.szExeFile, L"obs.exe")) {
-            DWORD id;
-            if (!ProcessIdToSessionId(entry.th32ProcessID, &id))
-                result = ObsState::Unknown;
-            else if (id == desktop) {
-                result = ObsState::Running;
-                break;
-            }
-        }
-        more = Process32NextW(snapshot, &entry);
-    }
-    if (!more && GetLastError() != ERROR_NO_MORE_FILES)
-        result = ObsState::Unknown;
-    CloseHandle(snapshot);
-    return result;
+    WinHandle process(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), CloseHandle);
+    DWORD current = 0, owner = 0;
+    wchar_t path[32768];
+    DWORD size = static_cast<DWORD>(std::size(path));
+    if (!process || !ProcessIdToSessionId(GetCurrentProcessId(), &current)
+        || !ProcessIdToSessionId(pid, &owner) || current != owner
+        || !QueryFullProcessImageNameW(process.get(), 0, path, &size)
+        || WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT)
+        return WinHandle(nullptr, CloseHandle);
+
+    const auto name = QFileInfo(QString::fromWCharArray(path, int(size))).fileName().toLower();
+    if (name != "obs64.exe" && name != "obs32.exe" && name != "obs.exe")
+        process.reset();
+    return process;
 }
 
 class ControllerTray final : public QObject
@@ -49,11 +44,11 @@ class ControllerTray final : public QObject
     std::unique_ptr<QmlMainWindow> window;
     QMenu menu;
     QSystemTrayIcon tray;
-    QTimer poll;
-    bool seen = false;
-    bool pending = false;
+    QLocalServer owners;
+    QSet<DWORD> active;
+    QTimer discovery;
+    QTimer grace;
     bool pin_required = false;
-    int missing = 0;
     int searches = 0;
 
     bool eventFilter(QObject *object, QEvent *event) override
@@ -85,48 +80,87 @@ class ControllerTray final : public QObject
         }
     }
 
-    void checkObs()
+    bool watch(DWORD pid)
     {
-        switch (queryObs()) {
-        case ObsState::Unknown:
-            missing = 0;
-            return;
-        case ObsState::Running:
-            missing = 0;
-            if (!seen) {
-                seen = true;
-                pending = true;
-                tray.setToolTip(QStringLiteral("chiaki-ng · OBS"));
-            }
-            // Discovery can take several seconds. Prefer LAN over manual/PSN.
-            if (pending && backend.tryLastPS5(++searches >= 6))
-                pending = false;
-            return;
-        case ObsState::Absent:
-            if (!seen || ++missing < 3)
-                return;
-            poll.stop();
-            if (!backend.connectedPS5()) {
-                QCoreApplication::exit(0);
-                return;
-            }
-            // Let the control thread transmit standby before stopping the session.
-            backend.qmlSession()->GoToBed();
-            connect(&backend, &QmlBackend::sessionChanged, this, [](StreamSession *session) {
-                if (!session)
-                    QCoreApplication::exit(0);
-            });
-            QTimer::singleShot(1200, this, [this] { backend.stopSession(false); });
-            QTimer::singleShot(4500, this, [] { QCoreApplication::exit(0); });
+        if (active.contains(pid))
+            return true;
+        auto process = openObs(pid);
+        if (!process)
+            return false;
+
+        grace.stop();
+        active.insert(pid);
+        auto *notifier = new QWinEventNotifier(process.release(), this);
+        connect(notifier, &QObject::destroyed, [handle = notifier->handle()] { CloseHandle(handle); });
+        connect(notifier, &QWinEventNotifier::activated, this, [this, notifier, pid] {
+            notifier->setEnabled(false);
+            notifier->deleteLater();
+            active.remove(pid);
+            if (active.isEmpty())
+                grace.start(3000);
+        });
+        return true;
+    }
+
+    void finish()
+    {
+        owners.close();
+        discovery.stop();
+        if (!backend.connectedPS5()) {
+            QCoreApplication::exit(0);
             return;
         }
+        backend.qmlSession()->GoToBed();
+        connect(&backend, &QmlBackend::sessionChanged, this, [](StreamSession *session) {
+            if (!session)
+                QCoreApplication::exit(0);
+        });
+        QTimer::singleShot(1200, this, [this] { backend.stopSession(false); });
+        QTimer::singleShot(4500, this, [] { QCoreApplication::exit(0); });
     }
 
 public:
+    bool follow(DWORD pid, const QString &endpoint)
+    {
+        grace.setSingleShot(true);
+        connect(&grace, &QTimer::timeout, this, &ControllerTray::finish);
+        if (!watch(pid))
+            return false;
+        owners.setSocketOptions(QLocalServer::UserAccessOption);
+        connect(&owners, &QLocalServer::newConnection, this, [this] {
+            while (auto *peer = owners.nextPendingConnection()) {
+                peer->setReadBufferSize(16);
+                connect(peer, &QLocalSocket::disconnected, peer, &QObject::deleteLater);
+                auto receive = [this, peer] {
+                    if (!peer->canReadLine())
+                        return;
+                    if (watch(peer->readLine().trimmed().toUInt()))
+                        peer->write("OK");
+                    peer->disconnectFromServer();
+                };
+                connect(peer, &QLocalSocket::readyRead, this, receive);
+                QTimer::singleShot(3000, peer, &QObject::deleteLater);
+                receive();
+            }
+        });
+        if (!owners.listen(endpoint))
+            return false;
+
+        tray.setToolTip(QStringLiteral("chiaki-ng · OBS"));
+        connect(&discovery, &QTimer::timeout, this, [this] {
+            if (!active.isEmpty() && backend.tryLastPS5(++searches >= 6))
+                discovery.stop();
+        });
+        discovery.start(1000);
+        if (backend.tryLastPS5(false))
+            discovery.stop();
+        return true;
+    }
+
     explicit ControllerTray(Settings *settings)
         : settings(settings), backend(settings, nullptr), tray(QGuiApplication::windowIcon())
     {
-        tray.setToolTip(QStringLiteral("chiaki-ng · 等待 OBS"));
+        tray.setToolTip(QStringLiteral("chiaki-ng"));
         menu.addAction(QStringLiteral("打开 chiaki-ng"), this, &ControllerTray::openWindow);
         menu.addAction(QStringLiteral("退出 chiaki-ng"), this, [] { QCoreApplication::exit(0); });
         tray.setContextMenu(&menu);
@@ -136,7 +170,7 @@ public:
         });
         connect(&backend, &QmlBackend::sessionChanged, this, [this](StreamSession *session) {
             if (session)
-                pending = false;
+                discovery.stop();
             else
                 pin_required = false;
         });
@@ -150,10 +184,42 @@ public:
             if (!window)
                 backend.stopAutoConnect();
         });
-        connect(&poll, &QTimer::timeout, this, &ControllerTray::checkObs);
         tray.show();
-        poll.start(1000);
-        checkObs();
     }
 };
+
+int runControllerTray(QGuiApplication &app, Settings *settings, DWORD pid)
+{
+    DWORD session = 0;
+    if (!ProcessIdToSessionId(GetCurrentProcessId(), &session))
+        return 1;
+    const QString endpoint = QStringLiteral("ChiakiForge.Owner.v1.%1").arg(session);
+    QLockFile lock(QDir(QStandardPaths::writableLocation(QStandardPaths::TempLocation)).filePath(endpoint + ".lock"));
+    lock.setStaleLockTime(0);
+    if (!lock.tryLock()) {
+        // A standalone instance deliberately has no owner endpoint.
+        if (pid) {
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                QLocalSocket peer;
+                peer.connectToServer(endpoint);
+                if (peer.waitForConnected(150)) {
+                    peer.write(QByteArray::number(qulonglong(pid)) + '\n');
+                    peer.flush();
+                    if ((peer.bytesAvailable() || peer.waitForReadyRead(1500)) && peer.readAll() == "OK")
+                        return 0;
+                }
+                QThread::msleep(100);
+                if (lock.tryLock())
+                    break;
+            }
+        }
+        if (!lock.isLocked())
+            return 0;
+    }
+    app.setQuitOnLastWindowClosed(false);
+    ControllerTray controller(settings);
+    if (pid && !controller.follow(pid, endpoint))
+        return 1;
+    return app.exec();
+}
 }

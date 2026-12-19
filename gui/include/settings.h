@@ -198,6 +198,7 @@ class Settings : public QObject
 	Q_OBJECT
 
 	private:
+		bool controller_only = false;
 		QSettings settings;
 		QSettings default_settings;
 		QSettings placebo_settings;
@@ -238,7 +239,9 @@ class Settings : public QObject
 
 		QMap<QString, QString> GetPlaceboValues();
 
-		ChiakiDisableAudioVideo GetAudioVideoDisabled() const       { return static_cast<ChiakiDisableAudioVideo>(settings.value("settings/audio_video_disabled", int(CHIAKI_AUDIO_VIDEO_DISABLED)).toInt()); }
+		void ForceControllerOnly() { controller_only = true; }
+		bool ControllerOnlyForced() const { return controller_only; }
+		ChiakiDisableAudioVideo GetAudioVideoDisabled() const       { return controller_only ? CHIAKI_AUDIO_VIDEO_DISABLED : static_cast<ChiakiDisableAudioVideo>(settings.value("settings/audio_video_disabled", int(CHIAKI_AUDIO_VIDEO_DISABLED)).toInt()); }
 		void SetAudioVideoDisabled(ChiakiDisableAudioVideo disabled) { settings.setValue("settings/audio_video_disabled", disabled); }
 
 		bool GetDiscoveryEnabled() const		{ return settings.value("settings/auto_discovery", true).toBool(); }
