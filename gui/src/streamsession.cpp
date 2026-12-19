@@ -699,11 +699,9 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 		}
 #endif
 		rumble_haptics_intensity = connect_info.rumble_haptics_intensity;
-		if (!xbox_direct)
-			ConnectRumbleHaptics();
-		else
-			connect(ControllerManager::GetInstance(), &ControllerManager::XboxPollFinished,
-				this, &StreamSession::PumpXboxMotors);
+		ConnectRumbleHaptics();
+		connect(ControllerManager::GetInstance(), &ControllerManager::XboxPollFinished,
+			this, &StreamSession::PumpXboxMotors);
 	}
 	UpdateGamepads();
 	QTimer *packet_loss_timer = new QTimer(this);
@@ -1193,7 +1191,7 @@ void StreamSession::HandleDpadTouchEvent(ChiakiControllerState *state, bool plac
 void StreamSession::PumpXboxMotors()
 {
 #if defined(Q_OS_WIN) && CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
-	if (controllers.size() != 1)
+	if (!xbox_direct || controllers.size() != 1)
 		return;
 	auto pad = controllers.constBegin().value();
 	auto device = pad->GetController();
@@ -1219,12 +1217,31 @@ void StreamSession::PumpXboxMotors()
 void StreamSession::UpdateGamepads()
 {
 #if CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+	const auto available_controllers = ControllerManager::GetInstance()->GetAvailableControllers();
+	std::unique_lock<std::mutex> route(feedback_route);
+	++route_generation;
+	rumble_haptics.clear();
+	rumble_haptics_on = false;
+	xbox_haptics = XboxHaptics{};
 	for(auto controller_id : controllers.keys())
 	{
 		auto controller = controllers[controller_id];
-		if(!controller->IsConnected())
+		if(!available_controllers.contains(controller_id) || !controller->IsConnected())
 		{
-			CHIAKI_LOGI(log.GetChiakiLog(), "Controller %d disconnected", controller->GetDeviceID());
+			CHIAKI_LOGI(log.GetChiakiLog(), "Controller %d released", controller->GetDeviceID());
+			disconnect(controller, nullptr, this, nullptr);
+			if (controller->IsConnected()) {
+				const uint8_t off[10] = {};
+				controller->SetTriggerEffects(5, off, 5, off);
+				controller->SetRumble(0, 0);
+#ifdef Q_OS_WIN
+				if (xbox_direct && xbox_triggers)
+					SDL_GameControllerRumbleTriggers(controller->GetController(), 0, 0, 0);
+#endif
+			}
+			xbox_direct = false;
+			xbox_triggers = false;
+			xbox_feedback.clear();
 			controllers.remove(controller_id);
 			if (controller->IsDualSense() || controller->IsDualSenseEdge())
 			{
@@ -1238,7 +1255,6 @@ void StreamSession::UpdateGamepads()
 		}
 	}
 
-	const auto available_controllers = ControllerManager::GetInstance()->GetAvailableControllers();
 	for(auto controller_id : available_controllers)
 	{
 		if(!controllers.contains(controller_id))
@@ -1254,6 +1270,7 @@ void StreamSession::UpdateGamepads()
 			connect(controller, &Controller::MicButtonPush, this, &StreamSession::ToggleMute);
 			controllers[controller_id] = controller;
 #ifdef Q_OS_WIN
+			xbox_direct = controller->IsXboxDirect();
 			if (xbox_direct) {
 				xbox_feedback.clear();
 				xbox_last = {};
@@ -1287,16 +1304,18 @@ void StreamSession::UpdateGamepads()
 			});
 			if (controller->IsDualSense() || controller->IsDualSenseEdge())
 			{
-				uint8_t trigger_intensity = (ps5_trigger_intensity < 0) ? 0xF0 : ps5_trigger_intensity;
-				uint8_t rumble_intensity = (ps5_rumble_intensity < 0) ? 0x0F : ps5_rumble_intensity;
 				controller->SetDualsenseMic(muted);
 				if(this->haptics_output > 0)
 					continue;
 				// Connect haptics audio device with a delay to give the sound system time to set up
-				QTimer::singleShot(1000, this, &StreamSession::WaitHaptics);
+				QTimer::singleShot(1000, this, [this, controller_id] {
+					if (controllers.contains(controller_id))
+						WaitHaptics();
+				});
 			}
 		}
 	}
+	route.unlock();
 	SendFeedbackState();
 #endif
 }
@@ -1309,7 +1328,7 @@ void StreamSession::WaitHaptics()
 
 void StreamSession::RetryHaptics(quint64 generation)
 {
-	if(generation != haptics_retry_generation)
+	if(generation != haptics_retry_generation || xbox_direct)
 		return;
 	ConnectHaptics();
 	if(this->haptics_output > 0)
@@ -1892,7 +1911,8 @@ void StreamSession::ConnectRumbleHaptics()
 	auto rumble_haptics_interval = RUMBLE_HAPTICS_PACKETS_PER_RUMBLE * 10;
 	auto rumble_haptics_timer = new QTimer(this);
 	connect(rumble_haptics_timer, &QTimer::timeout, this, [this]{
-		bool changed = false;
+		if (xbox_direct || haptics_output || (rumble_haptics.isEmpty() && !rumble_haptics_on))
+			return;
 		uint32_t strength = 0;
 		for(size_t i = 0; i < RUMBLE_HAPTICS_PACKETS_PER_RUMBLE; i++)
 		{
@@ -1920,15 +1940,16 @@ void StreamSession::ConnectRumbleHaptics()
 	rumble_haptics_connected = true;
 }
 
-void StreamSession::QueueRumbleHaptics(uint16_t strength)
+void StreamSession::QueueRumbleHaptics(uint16_t strength, quint64 generation)
 {
-	if(!rumble_haptics_connected)
+	if(!rumble_haptics_connected || generation != route_generation || xbox_direct || haptics_output)
 		return;
 	rumble_haptics.enqueue(strength);
 }
 
 void StreamSession::ConnectHaptics()
 {
+	std::lock_guard<std::mutex> route(feedback_route);
 	if (this->haptics_output > 0)
 	{
 		CHIAKI_LOGW(this->log.GetChiakiLog(), "Haptics already connected to an attached DualSense controller, ignoring additional controllers.");
@@ -1964,6 +1985,8 @@ void StreamSession::ConnectHaptics()
 			CHIAKI_LOGE(log.GetChiakiLog(), "Could not open SDL Audio Device %s for haptics output: %s", device_name, SDL_GetError());
 			continue;
 		}
+		rumble_haptics.clear();
+		rumble_haptics_on = false;
 		SDL_PauseAudioDevice(haptics_output, 0);
 		CHIAKI_LOGI(log.GetChiakiLog(), "Haptics Audio Device '%s' opened with %d channels @ %d Hz, buffer size %u (driver=%s)", device_name, have.channels, have.freq, have.size, SDL_GetCurrentAudioDriver());
 		QMetaObject::invokeMethod(this, [this]() {
@@ -2273,6 +2296,11 @@ void StreamSession::SetMicAuthorization(Authorization authorization)
 
 void StreamSession::PushHapticsFrame(uint8_t *buf, size_t buf_size)
 {
+	std::lock_guard<std::mutex> route(feedback_route);
+#ifdef Q_OS_WIN
+	if (controllers.isEmpty())
+		return;
+#endif
 	if(buf_size == 0)
 	{
 		CHIAKI_LOGW(log.GetChiakiLog(), "Received empty haptics frame");
@@ -2392,7 +2420,7 @@ void StreamSession::PushHapticsFrame(uint8_t *buf, size_t buf_size)
 			send_rumble_haptics = true;
 		}
 		if(send_rumble_haptics)
-			emit RumbleHapticPushed(strength);
+			emit RumbleHapticPushed(strength, route_generation);
 		return;
 	}
 	if(!xbox_direct && (haptics_output == 0 || ps5_rumble_intensity < 0))
@@ -2494,6 +2522,7 @@ void StreamSession::Event(ChiakiEvent *event)
 			emit NicknameReceived(event->server_nickname);
 			break;
 		case CHIAKI_EVENT_RUMBLE: {
+			std::lock_guard<std::mutex> route(feedback_route);
 			if (xbox_direct) {
 				xbox_feedback.rumble(event->rumble.left, event->rumble.right, chiaki_time_now_monotonic_ms());
 				break;
@@ -2504,7 +2533,8 @@ void StreamSession::Event(ChiakiEvent *event)
 			uint8_t right = event->rumble.right;
 			uint8_t left_adj = left * rumble_multiplier;
 			uint8_t right_adj = right * rumble_multiplier;
-			QMetaObject::invokeMethod(this, [this, left, right, left_adj, right_adj]() {
+			QMetaObject::invokeMethod(this, [this, left, right, left_adj, right_adj, generation=route_generation]() {
+				if (generation != route_generation) return;
 				for(auto controller : controllers)
 				{
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
@@ -2579,8 +2609,8 @@ void StreamSession::Event(ChiakiEvent *event)
 			break;
 		}
 		case CHIAKI_EVENT_HAPTIC_INTENSITY: {
-			if (xbox_direct)
-				xbox_feedback.intensity(false, event->intensity == Off ? 0.f : event->intensity == Weak ? .33f : event->intensity == Medium ? .5f : 1.f);
+			std::lock_guard<std::mutex> route(feedback_route);
+			xbox_feedback.intensity(false, event->intensity == Off ? 0.f : event->intensity == Weak ? .33f : event->intensity == Medium ? .5f : 1.f);
 			switch(event->intensity)
 			{
 				case Off: {
@@ -2610,8 +2640,8 @@ void StreamSession::Event(ChiakiEvent *event)
 			break;
 		}
 		case CHIAKI_EVENT_TRIGGER_INTENSITY: {
-			if (xbox_direct)
-				xbox_feedback.intensity(true, event->intensity == Off ? 0.f : event->intensity == Weak ? .33f : event->intensity == Medium ? .5f : 1.f);
+			std::lock_guard<std::mutex> route(feedback_route);
+			xbox_feedback.intensity(true, event->intensity == Off ? 0.f : event->intensity == Weak ? .33f : event->intensity == Medium ? .5f : 1.f);
 			switch(event->intensity)
 			{
 				case Off: {
@@ -2637,6 +2667,7 @@ void StreamSession::Event(ChiakiEvent *event)
 			break;
 		}
 		case CHIAKI_EVENT_TRIGGER_EFFECTS: {
+			std::lock_guard<std::mutex> route(feedback_route);
 			if (xbox_direct) {
 				const auto &fx = event->trigger_effects;
 				xbox_feedback.triggers(fx.type_left, fx.left, fx.type_right, fx.right, chiaki_time_now_monotonic_ms());
@@ -2650,7 +2681,8 @@ void StreamSession::Event(ChiakiEvent *event)
 			uint8_t data_right[10];
 			memcpy(data_right, event->trigger_effects.right, 10);
 			uint8_t type_right = event->trigger_effects.type_right;
-			QMetaObject::invokeMethod(this, [this, type_left, data_left, type_right, data_right]() {
+			QMetaObject::invokeMethod(this, [this, type_left, data_left, type_right, data_right, generation=route_generation]() {
+				if (generation != route_generation) return;
 				for(auto controller : controllers)
 					controller->SetTriggerEffects(type_left, data_left, type_right, data_right);
 			});

@@ -133,17 +133,17 @@ int real_main(int argc, char *argv[])
 	}
 
 #ifdef Q_OS_WIN
-	// OBS sets a DualSense-only filter for the portable bundle. Override
-	// it only in this child process, before SDL initializes any subsystem.
+	// Raw Input correlated with XInput/WGI exposes USB Xbox impulse motors.
+	// Keep the explicit Xbox-only option for older shortcuts.
 	for (int i=1; i<argc; ++i)
 		if (!strcmp(argv[i], "--xbox-direct"))
 			qputenv("CHIAKI_XBOX_DIRECT", "1");
-	if (ControllerManager::XboxDirectEnabled()) {
+	if (ControllerManager::XboxOnly() || qEnvironmentVariableIsSet("CHIAKIFORGE_CONTROLLER")) {
 		qunsetenv("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
 		qputenv("SDL_XINPUT_ENABLED", "1");
-		qputenv("SDL_JOYSTICK_RAWINPUT", "1");
-		qputenv("SDL_JOYSTICK_RAWINPUT_CORRELATE_XINPUT", "1");
 	}
+	qputenv("SDL_JOYSTICK_RAWINPUT", "1");
+	qputenv("SDL_JOYSTICK_RAWINPUT_CORRELATE_XINPUT", "1");
 #endif
     SDL_SetHint(SDL_HINT_APP_NAME, "chiaki-ng");
 

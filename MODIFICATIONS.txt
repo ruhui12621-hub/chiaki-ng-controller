@@ -32,6 +32,9 @@ chiaki-ng by Street Pea and contributors. Original notices remain in the sources
 2026-12-19  Add opt-in Xbox input and four-motor feedback directly in Chiaki
             for Windows, with no virtual DualSense or driver adapter required.
 
+2026-12-19  Automatically select DualSense/Edge before Xbox on Windows.
+            Switch active input and feedback during a running PS5 session.
+
 This modified program is distributed under the GNU Affero General Public
 License version 3 only with the additional OpenSSL permission in COPYING.
 No warranty is provided. Third-party components retain their own terms.

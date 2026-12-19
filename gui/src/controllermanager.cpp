@@ -128,6 +128,7 @@ static QSet<QPair<uint16_t, uint16_t>> chiaki_steam_virtual_controller_ids({
 
 static ControllerManager *instance = nullptr;
 
+#include "controllerchoice.h"
 #define UPDATE_INTERVAL_MS 4
 #define MOVE_CHECK_MS 1000
 
@@ -155,8 +156,9 @@ ControllerManager::ControllerManager(QObject *parent)
 
 	auto timer = new QTimer(this);
 	connect(timer, &QTimer::timeout, this, &ControllerManager::HandleEvents);
-	if (XboxDirectEnabled())
-		timer->setTimerType(Qt::PreciseTimer);
+	#ifdef Q_OS_WIN
+	timer->setTimerType(Qt::PreciseTimer);
+#endif
 	timer->start(UPDATE_INTERVAL_MS);
 	auto move_timer = new QTimer(this);
 	connect(move_timer, &QTimer::timeout, this, &ControllerManager::CheckMoved);
@@ -260,6 +262,7 @@ void ControllerManager::SetButtonsByPos()
 void ControllerManager::UpdateAvailableControllers()
 {
 #ifdef CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER
+	ControllerChoice choice;
 	QSet<SDL_JoystickID> current_controllers;
 	for(int i=0; i<SDL_NumJoysticks(); i++)
 	{
@@ -267,22 +270,17 @@ void ControllerManager::UpdateAvailableControllers()
 			continue;
 
 #ifdef Q_OS_WIN
-		if (XboxDirectEnabled()) {
-			auto type = SDL_GameControllerTypeForIndex(i);
-			if (SDL_JoystickGetDeviceVendor(i) != 0x045e ||
-					(type != SDL_CONTROLLER_TYPE_XBOXONE && type != SDL_CONTROLLER_TYPE_XBOX360))
-				continue;
-			// Keep the same device until unplugged. Never combine two Xbox pads.
-			auto id = SDL_JoystickGetDeviceInstanceID(i);
-			if (id >= 0 && (current_controllers.isEmpty() || available_controllers.contains(id))) {
-				current_controllers.clear();
-				current_controllers.insert(id);
-			}
+		const auto type = SDL_GameControllerTypeForIndex(i);
+		const auto kind = ControllerChoice::classify(SDL_JoystickGetDeviceVendor(i),
+			SDL_JoystickGetDeviceProduct(i), type == SDL_CONTROLLER_TYPE_XBOXONE || type == SDL_CONTROLLER_TYPE_XBOX360);
+		if (kind != ControllerChoice::Other || XboxOnly()) {
+			const int id = SDL_JoystickGetDeviceInstanceID(i);
+			choice.consider(id, kind, available_controllers.contains(id), XboxOnly());
 			continue;
 		}
 #endif
 		// We'll try to identify pads with Motion Control
-		SDL_JoystickGUID guid = SDL_JoystickGetGUID(SDL_JoystickOpen(i));
+		SDL_JoystickGUID guid = SDL_JoystickGetDeviceGUID(i);
 		char guid_str[256];
 		SDL_JoystickGetGUIDString(guid, guid_str, sizeof(guid_str));
 
@@ -301,6 +299,9 @@ void ControllerManager::UpdateAvailableControllers()
 		current_controllers.insert(SDL_JoystickGetDeviceInstanceID(i));
 	}
 
+	if (choice.id >= 0)
+		current_controllers = {choice.id};
+	xbox_selected = choice.selected == ControllerChoice::Xbox;
 	if(current_controllers != available_controllers)
 	{
 		available_controllers = std::move(current_controllers);
@@ -352,7 +353,7 @@ void ControllerManager::HandleEvents()
 				break;
 		}
 	}
-	if (XboxDirectEnabled())
+	if (xbox_selected)
 		emit XboxPollFinished();
 #endif
 }
@@ -439,6 +440,10 @@ Controller *ControllerManager::OpenController(int device_id)
 	if(!controller)
 	{
 		controller = new Controller(device_id, this);
+		if (!controller->IsConnected()) {
+			delete controller;
+			return nullptr;
+		}
 		open_controllers[device_id] = controller;
 	}
 	controller->Ref();
@@ -469,6 +474,29 @@ Controller::Controller(int device_id, ControllerManager *manager)
 		if(SDL_JoystickGetDeviceInstanceID(i) == device_id)
 		{
 			controller = SDL_GameControllerOpen(i);
+			if (!controller)
+				break;
+#ifdef Q_OS_WIN
+			xbox_direct = manager->xbox_selected;
+			// A still-connected Xbox may have changed while a DualSense
+			// was active, without any new input event at the handover.
+			if (xbox_direct) {
+				for (int axis=0; axis<SDL_CONTROLLER_AXIS_MAX; ++axis) {
+					SDL_ControllerAxisEvent e{};
+					e.axis = Uint8(axis);
+					e.value = SDL_GameControllerGetAxis(controller, SDL_GameControllerAxis(axis));
+					HandleAxisEvent(e);
+				}
+				for (int button=0; button<SDL_CONTROLLER_BUTTON_MAX; ++button) {
+					if (!SDL_GameControllerGetButton(controller, SDL_GameControllerButton(button)))
+						continue;
+					SDL_ControllerButtonEvent e{};
+					e.button = Uint8(button);
+					e.type = SDL_CONTROLLERBUTTONDOWN;
+					HandleButtonEvent(e);
+				}
+			}
+#endif
 #if SDL_VERSION_ATLEAST(2, 0, 14)
 			if(SDL_GameControllerHasSensor(controller, SDL_SENSOR_ACCEL))
 				SDL_GameControllerSetSensorEnabled(controller, SDL_SENSOR_ACCEL, SDL_TRUE);
@@ -638,7 +666,7 @@ inline bool Controller::HandleButtonEvent(SDL_ControllerButtonEvent event) {
 			ps_btn = CHIAKI_CONTROLLER_BUTTON_PS;
 			break;
 		case SDL_CONTROLLER_BUTTON_MISC1:
-			if (ControllerManager::XboxDirectEnabled())
+			if (IsXboxDirect())
 				ps_btn = CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
 			else
 				micbutton_push = true;

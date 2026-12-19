@@ -292,7 +292,10 @@ class StreamSession : public QObject
 		size_t haptics_retry_attempt = 0;
 		QAtomicInteger<int> xbox_haptics_enabled{0};
 		XboxHaptics xbox_haptics;
-		const bool xbox_direct = ControllerManager::XboxDirectEnabled();
+		// Exclude in-flight network callbacks while replacing the SDL output.
+		std::mutex feedback_route;
+		quint64 route_generation = 0;
+		bool xbox_direct = false;
 		XboxDirect xbox_feedback;
 		XboxDirect::Power xbox_last{};
 		uint64_t xbox_write_ms = 0;
@@ -346,7 +349,7 @@ class StreamSession : public QObject
 		void ConnectSdeckHaptics();
 		void StopSdeckHaptics();
 #endif
-		void QueueRumbleHaptics(uint16_t strength);
+		void QueueRumbleHaptics(uint16_t strength, quint64 generation);
 		void ConnectRumbleHaptics();
 
 	public:
@@ -401,7 +404,7 @@ class StreamSession : public QObject
 
 	signals:
 		void FfmpegFrameAvailable();
-		void RumbleHapticPushed(uint16_t strength);
+		void RumbleHapticPushed(uint16_t strength, quint64 generation);
 #if CHIAKI_GUI_ENABLE_STEAMDECK_NATIVE
 		void SdeckHapticPushed(haptic_packet_t packetl, haptic_packet_t packetr);
 #endif

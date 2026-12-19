@@ -36,6 +36,7 @@ class ControllerManager : public QObject
 		bool joystick_allow_background_events;
 		bool is_app_active;
 		bool moved = false;
+		bool xbox_selected = false;
 		uint8_t dualsense_intensity;
 
 		void ControllerClosed(Controller *controller);
@@ -50,7 +51,7 @@ class ControllerManager : public QObject
 
 	public:
 		static ControllerManager *GetInstance();
-		static bool XboxDirectEnabled()
+		static bool XboxOnly()
 		{
 #ifdef Q_OS_WIN
 			static const bool enabled = qgetenv("CHIAKI_XBOX_DIRECT") == "1";
@@ -106,6 +107,7 @@ class Controller : public QObject
 		bool updating_mapping_button;
 		bool enable_analog_stick_mapping;
 		bool is_dualsense;
+		bool xbox_direct = false;
 		bool is_handheld;
 		bool is_steam_virtual;
 		bool is_steam_virtual_unmasked;
@@ -149,6 +151,7 @@ class Controller : public QObject
 		void ChangeLEDColor(const uint8_t *led_color);
 		void ChangePlayerIndex(const uint8_t player_index);
 		bool IsDualSense();
+		bool IsXboxDirect() const { return xbox_direct; }
 		bool IsHandheld();
 		bool IsSteamVirtual();
 		bool IsSteamVirtualUnmasked();
