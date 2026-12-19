@@ -72,7 +72,7 @@ class ControllerTray final : public QObject
             window.reset(new QmlMainWindow(settings, false, &backend));
             window->installEventFilter(this);
             window->show();
-        } else if (window->isMinimized()) {
+        } else if (window->windowState() == Qt::WindowMinimized) {
             window->showNormal();
         } else {
             window->setVisible(true);
