@@ -304,7 +304,7 @@ StreamSessionConnectInfo::StreamSessionConnectInfo(
 	this->fullscreen = fullscreen;
 	this->zoom = zoom;
 	this->stretch = stretch;
-	const bool keyboard_controller_enabled_setting = settings->GetKeyboardEnabled();
+	const bool keyboard_controller_enabled_setting = !settings->ControllerOnlyForced() && settings->GetKeyboardEnabled();
 	this->keyboard_controller_enabled = keyboard_controller_enabled_setting;
 	this->mouse_touch_enabled = settings->GetMouseTouchEnabled();
 	this->enable_keyboard = false;
@@ -1395,6 +1395,7 @@ void StreamSession::DpadSendFeedbackState()
 	chiaki_controller_state_or(&state, &state, &touch_state);
 #ifdef Q_OS_WIN
 	chiaki_controller_state_or(&state, &state, &projector_state);
+	state.buttons |= menu_buttons;
 #endif
 
 	if(input_block)
@@ -1454,6 +1455,7 @@ void StreamSession::SendFeedbackState()
 	chiaki_controller_state_or(&state, &state, &touch_state);
 #ifdef Q_OS_WIN
 	chiaki_controller_state_or(&state, &state, &projector_state);
+	state.buttons |= menu_buttons;
 #endif
 
 	if(input_block)

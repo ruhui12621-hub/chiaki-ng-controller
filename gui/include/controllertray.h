@@ -4,6 +4,7 @@
 #include "qmlmainwindow.h"
 #include <QGuiApplication>
 #include <QMenu>
+#include "menuapi.h"
 #include <QSystemTrayIcon>
 #include <QTimer>
 #include <memory>
@@ -43,12 +44,16 @@ class ControllerTray final : public QObject
 {
     SessionManager engine;
     std::unique_ptr<QmlMainWindow> window;
+    bool pin_required = false;
+    MenuApi menuApi{[this]{auto *s=engine.currentSession(); return s && s->IsConnected() && !pin_required;},
+        [this](uint32_t buttons) {
+            if(auto *s=engine.currentSession(); s && s->IsConnected()) s->SetMenuButtons(buttons);
+        }};
     QMenu menu;
     QSystemTrayIcon tray;
     QLocalServer owners;
     QSet<DWORD> active;
     QTimer grace;
-    bool pin_required = false;
 
     bool eventFilter(QObject *object, QEvent *event) override
     {
@@ -163,6 +168,20 @@ public:
         tray.setToolTip(QStringLiteral("chiaki-ng"));
         menu.addAction(QStringLiteral("打开 chiaki-ng"), this, &ControllerTray::openWindow);
         menu.addAction(QStringLiteral("退出 chiaki-ng"), this, [] { QCoreApplication::exit(0); });
+        auto *api = menu.addAction(QStringLiteral("AI Menu API"));
+        api->setCheckable(true);
+        connect(api, &QAction::toggled, this, [this,api](bool on){
+            if(!on) { menuApi.stop(); return; }
+            auto path = QCoreApplication::applicationDirPath()+QStringLiteral("/menu.endpoint");
+            if(!menuApi.start(path)) api->setChecked(false);
+        });
+        connect(&engine,&SessionManager::sessionChanged,this,[this](StreamSession *s){
+            menuApi.cancel();
+            if(s) connect(s,&StreamSession::ConnectedChanged,&menuApi,[this](bool online){
+                if(!online) menuApi.cancel();
+            });
+        });
+        api->setChecked(managed);
         tray.setContextMenu(&menu);
         connect(&tray, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
             if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)

@@ -27,6 +27,7 @@ set(SOURCE_FILES
 	include/xboxhaptics.h
 	include/projectorinput.h
 	include/streamsession.h
+	include/menuapi.h
 	src/streamsession.cpp
 	include/sessionlog.h
 	src/sessionlog.cpp
