@@ -1,6 +1,8 @@
 #pragma once
 
-#include "qmlbackend.h"
+#include "sessionmanager.h"
+#include "qmlmainwindow.h"
+#include <QGuiApplication>
 #include <QMenu>
 #include <QSystemTrayIcon>
 #include <QTimer>
@@ -39,8 +41,7 @@ WinHandle openObs(DWORD pid)
 
 class ControllerTray final : public QObject
 {
-    Settings *settings;
-    QmlBackend backend;
+    SessionManager engine;
     std::unique_ptr<QmlMainWindow> window;
     QMenu menu;
     QSystemTrayIcon tray;
@@ -62,7 +63,7 @@ class ControllerTray final : public QObject
     void openWindow()
     {
         if (!window) {
-            window.reset(new QmlMainWindow(settings, false, &backend));
+            window.reset(new QmlMainWindow(engine));
             window->installEventFilter(this);
             window->show();
         } else if (window->windowState() == Qt::WindowMinimized) {
@@ -72,9 +73,9 @@ class ControllerTray final : public QObject
         }
         window->raise();
         window->requestActivate();
-        if (pin_required && backend.qmlSession()) {
+        if (pin_required && engine.currentSession()) {
             pin_required = false;
-            QTimer::singleShot(0, &backend, &QmlBackend::sessionPinDialogRequested);
+            QTimer::singleShot(0, &engine, &SessionManager::sessionPinDialogRequested);
         }
     }
 
@@ -87,7 +88,7 @@ class ControllerTray final : public QObject
             return false;
 
         if (grace.isActive())
-            backend.pauseObsDiscovery(false);
+            engine.pauseObsDiscovery(false);
         grace.stop();
         active.insert(pid);
         auto *notifier = new QWinEventNotifier(process.release(), this);
@@ -97,7 +98,7 @@ class ControllerTray final : public QObject
             notifier->deleteLater();
             active.remove(pid);
             if (active.isEmpty()) {
-                backend.pauseObsDiscovery(true);
+                engine.pauseObsDiscovery(true);
                 grace.start(3000);
             }
         });
@@ -107,17 +108,17 @@ class ControllerTray final : public QObject
     void finish()
     {
         owners.close();
-        backend.cancelObsConnection();
-        if (!backend.connectedPS5()) {
+        engine.cancelObsConnection();
+        if (!engine.connectedPS5()) {
             QCoreApplication::exit(0);
             return;
         }
-        backend.qmlSession()->GoToBed();
-        connect(&backend, &QmlBackend::sessionChanged, this, [](StreamSession *session) {
+        engine.requestStandby();
+        connect(&engine, &SessionManager::sessionChanged, this, [](StreamSession *session) {
             if (!session)
                 QCoreApplication::exit(0);
         });
-        QTimer::singleShot(1200, this, [this] { backend.stopSession(false); });
+        QTimer::singleShot(1200, this, [this] { engine.stopSession(false); });
         QTimer::singleShot(4500, this, [] { QCoreApplication::exit(0); });
     }
 
@@ -149,15 +150,15 @@ public:
             return false;
 
         tray.setToolTip(QStringLiteral("chiaki-ng · OBS"));
-        connect(&backend, &QmlBackend::obsRetriesExhausted, this, [this] {
+        connect(&engine, &SessionManager::obsRetriesExhausted, this, [this] {
             tray.showMessage(QStringLiteral("chiaki-ng"), QStringLiteral("连接 PS5 失败，请从托盘打开并手动重试。"));
         });
-        backend.startObsConnection();
+        engine.startObsConnection();
         return true;
     }
 
     explicit ControllerTray(Settings *settings, bool managed)
-        : settings(settings), backend(settings, nullptr, managed), tray(QGuiApplication::windowIcon())
+        : engine(settings, managed ? SessionManager::Mode::Managed : SessionManager::Mode::Tray), tray(QGuiApplication::windowIcon())
     {
         tray.setToolTip(QStringLiteral("chiaki-ng"));
         menu.addAction(QStringLiteral("打开 chiaki-ng"), this, &ControllerTray::openWindow);
@@ -167,19 +168,19 @@ public:
             if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
                 openWindow();
         });
-        connect(&backend, &QmlBackend::sessionChanged, this, [this](StreamSession *session) {
+        connect(&engine, &SessionManager::sessionChanged, this, [this](StreamSession *session) {
             if (!session)
                 pin_required = false;
         });
-        connect(&backend, &QmlBackend::sessionPinDialogRequested, this, [this] {
+        connect(&engine, &SessionManager::sessionPinDialogRequested, this, [this] {
             if (!window || !window->isVisible()) {
                 pin_required = !window;
                 tray.showMessage(QStringLiteral("chiaki-ng"), QStringLiteral("请点击托盘图标输入主机 PIN"));
             }
         });
-        connect(&backend, &QmlBackend::wakeupStartFailed, this, [this] {
+        connect(&engine, &SessionManager::wakeupStartFailed, this, [this] {
             if (!window)
-                backend.stopAutoConnect();
+                engine.stopAutoConnect();
         });
         tray.show();
     }

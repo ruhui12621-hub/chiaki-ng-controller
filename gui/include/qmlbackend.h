@@ -1,9 +1,4 @@
 #pragma once
-
-#include "streamsession.h"
-#include "obsretry.h"
-#include <QTimer>
-#include "discoverymanager.h"
 #include "qmlmainwindow.h"
 #include "qmlcontroller.h"
 #include "qmlsettings.h"
@@ -17,48 +12,12 @@
 #include <QFutureWatcher>
 #include <QFuture>
 #include <QAtomicInteger>
+#include "sessionmanager.h"
+
 #ifdef CHIAKI_HAVE_WEBENGINE
 #include <QQuickWebEngineProfile>
 #include <QWebEngineUrlRequestInterceptor>
 #endif
-
-class SystemdInhibit;
-#ifdef Q_OS_MACOS
-    class MacWakeSleep;
-#elif defined(Q_OS_WINDOWS)
-    class WindowsWakeSleep;
-#endif
-
-class QmlRegist : public QObject
-{
-    Q_OBJECT
-
-public:
-    QmlRegist(const ChiakiRegistInfo &regist_info, uint32_t log_mask, QObject *parent = nullptr);
-
-signals:
-    void log(ChiakiLogLevel level, const QString &msg);
-    void failed();
-    void success(const RegisteredHost& host);
-
-private:
-    static void log_cb(ChiakiLogLevel level, const char *msg, void *user);
-    static void regist_cb(ChiakiRegistEvent *event, void *user);
-
-    ChiakiLog chiaki_log;
-    ChiakiRegist chiaki_regist;
-};
-
-class PsnConnectionWorker : public QObject
-{
-    Q_OBJECT
-
-public:
-    void ConnectPsnConnection(StreamSession *session, const QString &duid, const bool &ps5);
-
-signals:
-    void resultReady(const ChiakiErrorCode &err);
-};
 
 #ifdef CHIAKI_HAVE_WEBENGINE
 class SecUaRequestInterceptor : public QWebEngineUrlRequestInterceptor {
@@ -77,7 +36,7 @@ private:
     QString chrome_version;
 };
 #endif
-class QmlBackend : public QObject
+class QmlBackend : public SessionState, private VideoOutput
 {
     Q_OBJECT
     Q_PROPERTY(QmlMainWindow* window READ qmlWindow CONSTANT)
@@ -97,134 +56,63 @@ class QmlBackend : public QObject
     Q_PROPERTY(bool enableAnalogStickMapping READ enableAnalogStickMapping WRITE setEnableAnalogStickMapping NOTIFY enableAnalogStickMappingChanged)
 
 public:
-
-    enum class PsnConnectState
-    {
-        NotStarted,
-        WaitingForInternet,
-        InitiatingConnection,
-        LinkingConsole,
-        RegisteringConsole,
-        RegistrationFinished,
-        DataConnectionStart,
-        DataConnectionFinished,
-        ConnectFailed,
-        ConnectFailedStart,
-        ConnectFailedConsoleUnreachable,
-    };
-    Q_ENUM(PsnConnectState);
-    QmlBackend(Settings *settings, QmlMainWindow *window, bool managed = false);
-    ~QmlBackend();
-    void attachWindow(QmlMainWindow *main_window);
-    void startObsConnection();
-    void pauseObsDiscovery(bool paused)
-    {
-        obs_paused = paused;
-        if (!paused && !obs_timer.isActive() && (obs_retry.phase == ObsRetry::Phase::Backoff
-                || obs_retry.phase == ObsRetry::Phase::Discovering))
-            obs_timer.start(0);
-        if (!paused)
-            tryLastPS5();
-    }
-    void cancelObsConnection();
-    bool connectedPS5() const;
-
+    QmlBackend(SessionManager &manager, QmlMainWindow *window);
+    ~QmlBackend() override;
+    void detachPresentation();
     QmlMainWindow *qmlWindow() const;
     QmlSettings *qmlSettings() const;
-    StreamSession *qmlSession() const;
+    StreamSession *qmlSession() const { return engine->currentSession(); }
     QList<QmlController*> qmlControllers() const;
-
-    bool discoveryEnabled() const;
-    void setDiscoveryEnabled(bool enabled);
-    void refreshAuth();
-
-    PsnConnectState connectState() const;
-    void setConnectState(PsnConnectState connect_state);
-    QVariantList hosts() const;
-
-    QVariantList hiddenHosts() const;
-
-    QVariantList currentControllerMapping() const;
-
-    QString currentControllerType() const { return controller_mapping_controller_type; }
-
-    void controllerMappingChangeButton(QString button);
-
-    void controllerMappingUpdate(Controller *controller);
-
-    bool controllerMappingDefaultMapping() const { return controller_mapping_default_mapping; }
-    void setControllerMappingDefaultMapping(bool is_default_mapping);
-
-    bool controllerMappingAltered() const { return controller_mapping_altered; }
-    void setControllerMappingAltered(bool altered);
-
-    bool controllerMappingInProgress() const  {return controller_mapping_in_progress; }
-    void setControllerMappingInProgress(bool is_in_progress);
-
-    bool enableAnalogStickMapping() const { return enable_analog_stick_mapping; }
-    void setEnableAnalogStickMapping(bool enabled);
-
-    void finishAutoRegister(const ChiakiRegisteredHost &host);
-
-    bool autoConnect() const;
-
-    void psnConnector();
-
-    void createSession(const StreamSessionConnectInfo &connect_info);
-
-    void psnSessionStart();
-    void startSession(bool emit_session_changed = true);
-
-    void checkPsnConnection(const ChiakiErrorCode &err);
-
-    void checkNickname(QString nickname);
-
-    bool closeRequested();
-
-    void setAllowJoystickBackgroundEvents();
-
-    void setIsAppActive();
-
-    void profileChanged();
-    bool prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_opengl_renderer);
-    void prepareStartupPresentation(bool present_warmup);
-    void applyStartupWindowSizing();
-
-    void goToSleep();
-
     bool zeroCopy()        { return !disable_zero_copy; };
     void disableZeroCopy() { disable_zero_copy = true; };
     void enableZeroCopy()  { disable_zero_copy = false; };
 
-    Q_INVOKABLE void deleteHost(int index);
-    Q_INVOKABLE void wakeUpHost(int index, QString nickname = QString());
-    Q_INVOKABLE void addManualHost(int index, const QString &address);
-    Q_INVOKABLE void hideHost(const QString &mac_string, const QString &host_nickname);
-    Q_INVOKABLE void unhideHost(const QString &mac_string);
+    bool discoveryEnabled() const { return engine->discoveryEnabled(); }
+    void setDiscoveryEnabled(bool enabled) { engine->setDiscoveryEnabled(enabled); }
+    void refreshAuth() { engine->refreshAuth(); }
+    PsnConnectState connectState() const { return engine->connectState(); }
+    void setConnectState(PsnConnectState connect_state) { engine->setConnectState(connect_state); }
+    QVariantList hosts() const { return engine->hosts(); }
+    QVariantList hiddenHosts() const { return engine->hiddenHosts(); }
+    QVariantList currentControllerMapping() const { return engine->currentControllerMapping(); }
+    QString currentControllerType() const { return engine->currentControllerType(); }
+    bool controllerMappingDefaultMapping() const { return engine->controllerMappingDefaultMapping(); }
+    bool controllerMappingAltered() const { return engine->controllerMappingAltered(); }
+    bool controllerMappingInProgress() const { return engine->controllerMappingInProgress(); }
+    bool enableAnalogStickMapping() const { return engine->enableAnalogStickMapping(); }
+    void setEnableAnalogStickMapping(bool enabled) { engine->setEnableAnalogStickMapping(enabled); }
+    bool autoConnect() const { return engine->autoConnect(); }
+    void createSession(const StreamSessionConnectInfo &connect_info) { engine->createSession(connect_info); }
+    bool closeRequested() { return engine->closeRequested(); }
+    Q_INVOKABLE void deleteHost(int index) { engine->deleteHost(index); }
+    Q_INVOKABLE void wakeUpHost(int index, QString nickname = QString()) { engine->wakeUpHost(index, nickname); }
+    Q_INVOKABLE void addManualHost(int index, const QString &address) { engine->addManualHost(index, address); }
+    Q_INVOKABLE void hideHost(const QString &mac_string, const QString &host_nickname) { engine->hideHost(mac_string, host_nickname); }
+    Q_INVOKABLE void unhideHost(const QString &mac_string) { engine->unhideHost(mac_string); }
     Q_INVOKABLE bool registerHost(const QString &host, const QString &psn_id, const QString &pin, const QString &cpin, bool broadcast, int target, const QJSValue &callback);
-    Q_INVOKABLE void connectToHost(int index, QString nickname = QString());
-    Q_INVOKABLE void stopSession(bool sleep);
-    Q_INVOKABLE void sessionGoHome();
-    Q_INVOKABLE void enterPin(const QString &pin);
-    Q_INVOKABLE QUrl psnLoginUrl() const;
-    Q_INVOKABLE bool checkPsnRedirectURL(const QUrl &url) const;
-    Q_INVOKABLE bool handlePsnLoginRedirect(const QUrl &url);
-    Q_INVOKABLE void stopAutoConnect();
-    Q_INVOKABLE void setConsolePin(int index, QString console_pin);
+    Q_INVOKABLE void connectToHost(int index, QString nickname = QString()) { engine->connectToHost(index, nickname); }
+    Q_INVOKABLE void stopSession(bool sleep) { engine->stopSession(sleep); }
+    Q_INVOKABLE void sessionGoHome() { engine->sessionGoHome(); }
+    Q_INVOKABLE void enterPin(const QString &pin) { engine->enterPin(pin); }
+    Q_INVOKABLE QUrl psnLoginUrl() const { return engine->psnLoginUrl(); }
+    Q_INVOKABLE bool checkPsnRedirectURL(const QUrl &url) const { return engine->checkPsnRedirectURL(url); }
+    Q_INVOKABLE bool handlePsnLoginRedirect(const QUrl &url) { return engine->handlePsnLoginRedirect(url); }
+    Q_INVOKABLE void stopAutoConnect() { engine->stopAutoConnect(); }
+    Q_INVOKABLE void setConsolePin(int index, QString console_pin) { engine->setConsolePin(index, console_pin); }
     Q_INVOKABLE QString openPsnLink();
     Q_INVOKABLE QString openPlaceboOptionsLink();
     Q_INVOKABLE void initPsnAuth(const QUrl &url, const QJSValue &callback);
-    Q_INVOKABLE void psnCancel(bool stop_thread);
-    Q_INVOKABLE void refreshPsnToken();
-    Q_INVOKABLE void beginControllerMapping(bool reset_mapping);
-    Q_INVOKABLE void creatingControllerMapping(bool creating_controller_mapping);
-    Q_INVOKABLE void updateButton(int chiaki_button, QString physical_button, int new_index);
-    Q_INVOKABLE void controllerMappingSelectButton();
-    Q_INVOKABLE void controllerMappingReset();
-    Q_INVOKABLE void controllerMappingQuit();
-    Q_INVOKABLE void controllerMappingButtonQuit();
-    Q_INVOKABLE void controllerMappingApply();
-    Q_INVOKABLE void autoRegister();
+    Q_INVOKABLE void psnCancel(bool stop_thread) { engine->psnCancel(stop_thread); }
+    Q_INVOKABLE void refreshPsnToken() { engine->refreshPsnToken(); }
+    Q_INVOKABLE void beginControllerMapping(bool reset_mapping) { engine->beginControllerMapping(reset_mapping); }
+    Q_INVOKABLE void creatingControllerMapping(bool creating_controller_mapping) { engine->creatingControllerMapping(creating_controller_mapping); }
+    Q_INVOKABLE void updateButton(int chiaki_button, QString physical_button, int new_index) { engine->updateButton(chiaki_button, physical_button, new_index); }
+    Q_INVOKABLE void controllerMappingSelectButton() { engine->controllerMappingSelectButton(); }
+    Q_INVOKABLE void controllerMappingReset() { engine->controllerMappingReset(); }
+    Q_INVOKABLE void controllerMappingQuit() { engine->controllerMappingQuit(); }
+    Q_INVOKABLE void controllerMappingButtonQuit() { engine->controllerMappingButtonQuit(); }
+    Q_INVOKABLE void controllerMappingApply() { engine->controllerMappingApply(); }
+    Q_INVOKABLE void autoRegister() { engine->autoRegister(); }
 #if CHIAKI_GUI_ENABLE_STEAM_SHORTCUT
     Q_INVOKABLE void createSteamShortcut(QString shortcutName, QString launchOptions, const QJSValue &callback, QString steamDir);
 #endif
@@ -236,7 +124,6 @@ public:
 signals:
     void sessionChanged(StreamSession *session);
     void sessionEnded();
-    void psnConnect(StreamSession *session, const QString &duid, const bool &ps5);
     void showPsnView();
     void connectStateChanged();
     void controllersChanged();
@@ -256,7 +143,6 @@ signals:
     void autoConnectChanged();
     void wakeupStartInitiated();
     void wakeupStartFailed();
-    void obsRetriesExhausted();
     void windowTypeUpdated(WindowType type);
 
     void error(const QString &title, const QString &text);
@@ -268,104 +154,31 @@ signals:
     void psnLoginAccountIdError(const QString &error);
 
 private:
-    struct DisplayServer {
-        bool valid = false;
-
-        DiscoveryHost discovery_host;
-        ManualHost manual_host;
-        bool discovered;
-
-        PsnHost psn_host;
-        QString duid;
-        RegisteredHost registered_host;
-        bool registered;
-
-        QString GetHostAddr() const { return discovered ? discovery_host.host_addr : manual_host.GetHost(); }
-        bool IsPS5() const { return discovered ? discovery_host.ps5 :
-            (registered ? chiaki_target_is_ps5(registered_host.GetTarget()) : true); }
-    };
-
-    DisplayServer displayServerAt(int index) const;
-    bool sendWakeup(const DisplayServer &server);
-    bool sendWakeup(const QString &host, const QByteArray &regist_key, bool ps5);
-    void updateControllers();
-    void updateControllerMappings();
-    void updateDiscoveryHosts();
-    ObsRetry obs_retry;
-    QTimer obs_timer;
-    bool obs_remote = false;
-    bool obs_paused = false;
-    unsigned connection_generation = 0;
-    void tryLastPS5();
-    void retryObsConnection();
-    void connectToHostImpl(int index, QString nickname);
-    void updatePsnHosts();
-    static QList<PsnHost> updatePsnHostsThread(QString token, uint32_t log_level);
-    void updateAudioVolume();
-    void resumeFromSleep();
+    void syncControllers();
+    void setIsAppActive();
+    void configureVideo(StreamSessionConnectInfo &session_info) override;
+    void receiveFrames(StreamSession *session) override;
+    void prepareVideo(const StreamSessionConnectInfo &session_info, bool warmup) override;
+    void retire() override;
+    void prepareStartupPresentation(const StreamSessionConnectInfo &session_info, bool present_warmup);
+    void applyStartupWindowSizing(const StreamSessionConnectInfo &session_info);
+    bool prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_opengl_renderer);
     uint32_t getStreamShortcut() const;
     void updateStreamShortcut();
     QString getExecutable();
-    void teardownSession();
 
+    SessionManager *const engine;
     Settings *settings = {};
     QmlSettings *settings_qml = {};
     QmlMainWindow *window = {};
-    const bool tray_mode;
-    const bool obs_managed;
-    bool psn_deferred = false;
-    StreamSession *session = {};
+    QHash<int, QmlController*> controllers;
     QThread *frame_thread = {};
     QObject *frame_context = nullptr;
-    QTimer *psn_reconnect_timer = {};
-    QTimer *psn_auto_connect_timer = {};
-    QTimer *wakeup_start_timer = {};
-    QTimer *wakeup_resend_timer = {};
-    int psn_reconnect_tries = 0;
-    QThread psn_connection_thread;
-    PsnConnectState psn_connect_state;
-    DiscoveryManager discovery_manager;
-    QList<QString> waking_sleeping_nicknames;
-    QHash<int, QmlController*> controllers;
-    DisplayServer regist_dialog_server;
-    StreamSessionConnectInfo session_info = {};
-    SystemdInhibit *sleep_inhibit = {};
-#ifdef Q_OS_MACOS
-    MacWakeSleep *mac_wake_sleep = {};
-#elif defined(Q_OS_WINDOWS)
-    WindowsWakeSleep *windows_wake_sleep = {};
-#endif
-    bool controller_mapping_default_mapping = false;
-    bool controller_mapping_altered = false;
-    bool updating_psn_hosts = false;
-    QFutureWatcher<QList<PsnHost>> psn_hosts_watcher;
-    QString listing_token;
     bool disable_zero_copy = false;
     QMutex hw_transfer_state_mutex;
     QSet<int> logged_hw_transfer_formats;
     QSet<int> logged_hw_transfer_failures;
     QAtomicInteger<int> pending_recovered_frame = 0;
-    Controller *controller_mapping_controller = {};
-    QMap<QString, QStringList> controller_guids_to_update = {};
-    int controller_mapping_id = -1;
-    QString controller_mapping_controller_guid = "";
-    QString controller_mapping_controller_vid_pid = "";
-    QString controller_mapping_controller_type = "";
-    QMap<QString, QStringList> controller_mapping_controller_mappings = {};
-    QMap<QString, QStringList> controller_mapping_applied_controller_mappings = {};
-    QMap<QString, QString> controller_mapping_physical_button_mappings = {};
-    QMap<QString, QString> controller_mapping_original_controller_mappings = {};
-    bool controller_mapping_reset_requested = false;
-    bool controller_mapping_in_progress = false;
-    bool enable_analog_stick_mapping = false;
-    bool resume_session = false;
-    bool settings_allocd = false;
-    HostMAC auto_connect_mac = {};
-    QString auto_connect_nickname = "";
-    QString wakeup_nickname = "";
-    bool wakeup_start = false;
-    QMap<QString, PsnHost> psn_hosts = {};
-    QMap<QString, PsnHost> psn_nickname_hosts = {};
 #ifdef CHIAKI_HAVE_WEBENGINE
     SecUaRequestInterceptor * request_interceptor = {};
 #endif

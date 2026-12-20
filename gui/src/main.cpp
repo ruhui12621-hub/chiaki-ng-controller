@@ -19,6 +19,7 @@ int main(int argc, char *argv[]) { return real_main(argc, argv); }
 #include <controllermanager.h>
 #include <discoverymanager.h>
 #include <qmlmainwindow.h>
+#include <sessionmanager.h>
 #include <QApplication>
 #ifdef Q_OS_WIN
 #include <controllertray.h>
@@ -378,14 +379,16 @@ int RunMain(QGuiApplication &app, Settings *settings, bool exit_app_on_stream_ex
 		return runControllerTray(app, settings, 0);
 	}
 #endif
-	QmlMainWindow main_window(settings, exit_app_on_stream_exit);
+	SessionManager engine(settings, SessionManager::Mode::Interactive);
+	QmlMainWindow main_window(engine, exit_app_on_stream_exit);
 	main_window.show();
 	return app.exec();
 }
 
 int RunStream(QGuiApplication &app, const StreamSessionConnectInfo &connect_info)
 {
-	QmlMainWindow main_window(connect_info);
+	SessionManager engine(connect_info.settings, SessionManager::Mode::Interactive);
+	QmlMainWindow main_window(engine, connect_info);
 	main_window.show();
 	return app.exec();
 }

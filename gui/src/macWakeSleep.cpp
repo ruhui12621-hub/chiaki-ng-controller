@@ -90,7 +90,7 @@ void MySleepCallBack(void *macWakeSleep, io_service_t service, natural_t message
 
 }
 
-MacWakeSleep::MacWakeSleep(QmlBackend *backend)
+MacWakeSleep::MacWakeSleep(SessionManager *backend)
     : QObject(backend)
     , backend(backend)
 {
@@ -145,7 +145,7 @@ void MacWakeSleep::awake()
     emit wokeUp();
 }
 
-QmlBackend *MacWakeSleep::getBackend()
+SessionManager *MacWakeSleep::getBackend()
 {
     return backend;
 }

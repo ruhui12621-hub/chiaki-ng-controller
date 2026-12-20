@@ -40,6 +40,7 @@ Q_DECLARE_LOGGING_CATEGORY(chiakiGui);
 class Settings;
 class StreamSession;
 class QmlBackend;
+class SessionManager;
 class QOffscreenSurface;
 class QOpenGLContext;
 class QOpenGLFramebufferObject;
@@ -102,8 +103,8 @@ public:
     };
     Q_ENUM(VideoPreset);
 
-    QmlMainWindow(Settings *settings,  bool exit_app_on_stream_exit = false, QmlBackend *existing = nullptr);
-    QmlMainWindow(const StreamSessionConnectInfo &connect_info);
+    QmlMainWindow(SessionManager &manager, bool exit_app_on_stream_exit = false);
+    QmlMainWindow(SessionManager &manager, const StreamSessionConnectInfo &connect_info);
     ~QmlMainWindow();
     void updateWindowType(WindowType type);
     void setSettings(Settings *new_settings);
@@ -193,7 +194,7 @@ private:
     bool makeOpenGLContextCurrent();
     void doneOpenGLContextCurrent();
 
-    void init(Settings *settings, bool exit_app_on_stream_exit = false, QmlBackend *existing = nullptr);
+    void init(Settings *settings, bool exit_app_on_stream_exit, SessionManager &manager);
     pl_gpu placeboGpu() const;
     void update();
     void scheduleUpdate(bool force = false);

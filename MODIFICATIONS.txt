@@ -41,6 +41,11 @@ chiaki-ng by Street Pea and contributors. Original notices remain in the sources
 2026-12-20  Remove Xbox-only launch overrides and run Windows held-input
             checks on demand. The bundle now starts from OBS directly.
 
+2026-12-20  Fix Windows thread handle cleanup and session retries. Defer
+            idle statistics and PSN work. Trim optional Qt themes.
+            Separate session ownership from QML, controller navigation
+            and video presentation. Bind the tray UI on first open.
+
 Xbox feedback credit
 --------------------
 Thanks to hifihedgehog and the PadForge contributors.

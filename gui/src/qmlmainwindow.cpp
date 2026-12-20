@@ -2527,20 +2527,20 @@ private:
     QWindow *window = {};
 };
 
-QmlMainWindow::QmlMainWindow(Settings *settings, bool exit_app_on_stream_exit, QmlBackend *existing)
+QmlMainWindow::QmlMainWindow(SessionManager &manager, bool exit_app_on_stream_exit)
     : QWindow()
-    , settings(settings)
+    , settings(manager.currentSettings())
 {
-    init(settings, exit_app_on_stream_exit, existing);
+    init(settings, exit_app_on_stream_exit, manager);
 }
 
-QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
+QmlMainWindow::QmlMainWindow(SessionManager &manager, const StreamSessionConnectInfo &connect_info)
     : QWindow()
     , settings(connect_info.settings)
 {
     direct_stream = true;
     emit directStreamChanged();
-    init(connect_info.settings);
+    init(connect_info.settings, false, manager);
     backend->createSession(connect_info);
 
     if (!(connect_info.audio_video_disabled & CHIAKI_VIDEO_DISABLED) && (connect_info.fullscreen || connect_info.zoom || connect_info.stretch))
@@ -2553,6 +2553,8 @@ QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
 
 QmlMainWindow::~QmlMainWindow()
 {
+    if (backend)
+        backend->detachPresentation();
     // Tray exit can end the event loop without a Close or unexpose event.
     if (placebo_swapchain) {
         if (quick_render->thread() == QThread::currentThread())
@@ -4840,7 +4842,7 @@ void QmlMainWindow::doneOpenGLContextCurrent()
     }, Qt::BlockingQueuedConnection);
 }
 
-void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit, QmlBackend *existing)
+void QmlMainWindow::init(Settings *settings, bool exit_app_on_stream_exit, SessionManager &manager)
 {
     bypass_frame_queue = settings->GetDirectFrameMapping();
     render_backend = settings->GetRenderBackend();
@@ -5164,14 +5166,9 @@ renderer_backend_ready:
         qml_engine->setIncubationController(quick_window->incubationController());
     connect(qml_engine, &QQmlEngine::quit, this, &QWindow::close);
 
-    if (existing) {
-        backend = existing;
-        backend->attachWindow(this);
-        session = backend->qmlSession();
-        stream_session_active.storeRelease(session ? 1 : 0);
-    } else {
-        backend = new QmlBackend(settings, this);
-    }
+    backend = new QmlBackend(manager, this);
+    session = backend->qmlSession();
+    stream_session_active.storeRelease(session ? 1 : 0);
     stats_overlay_widget = new StatsOverlayWidget(this, backend);
     if (direct_stream || exit_app_on_stream_exit)
         connect(backend, &QmlBackend::sessionEnded, qGuiApp, &QGuiApplication::quit);
@@ -5314,7 +5311,6 @@ renderer_backend_ready:
         scheduleUpdate(render_backend != RenderBackend::OpenGL, UpdateRequestReason::RenderRequested);
     });
 
-
     if (render_backend == RenderBackend::OpenGL) {
         if (!makeOpenGLContextCurrent())
             qFatal("Failed to make QOpenGLContext current for render control initialization");
@@ -5349,7 +5345,6 @@ renderer_backend_ready:
     this->fsr_hook = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSR.glsl"));
     this->fsrcnnx_hook_8 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_8-0-4-1.glsl"));
     this->fsrcnnx_hook_16 = load_mpv_hook(placeboGpu(), QStringLiteral(":/shaders/FSRCNNX_x2_16-0-4-1.glsl"));
-
 
     switch (settings->GetPlaceboPreset()) {
     case PlaceboPreset::Fast:

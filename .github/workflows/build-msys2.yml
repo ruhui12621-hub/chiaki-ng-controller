@@ -77,6 +77,7 @@ jobs:
       - name: Test Windows thread cleanup, connection retries and existing haptics behavior
         run: |
           set -e
+          python test/session-boundary.py
           gcc -std=gnu11 -Ilib/include test/threadhandles.c lib/src/thread.c lib/src/time.c -o threadhandles.exe
           ./threadhandles.exe
           for test in obsretry xboxhaptics xboxdirect controllerchoice; do

@@ -23,9 +23,20 @@ Xbox motors cannot reproduce static trigger resistance. The automatic Xbox path 
 
 Thanks to [hifihedgehog and the PadForge contributors](https://github.com/hifihedgehog/PadForge) for the grip and impulse-trigger algorithms that informed this implementation. See [algorithm sources, license and replay results](docs/xbox-feedback.md) and the [fork changelog](CHANGELOG.md).
 
+## Session ownership
+
+The same SessionManager handles discovery, registration, wake, connection,
+retries, controller selection and shutdown in each launch mode. In tray mode
+the tray owns this manager. On the first open, the window creates its QML
+adapter and binds to the existing session. Hiding the window keeps the view
+available for reuse. The controller path needs no window or video output.
+The interactive and direct-stream entry points own their manager outside
+the window as well. Video output drains pending frame callbacks before
+teardown. The Windows package remains a single Qt application.
+
 ## Windows controller tray
 
-Extract the whole ChiakiForge bundle to a new folder and run `OBS/bin/64bit/obs64.exe`. OBS 33.0.3-ruhui.9 and later verify the bundled Chiaki against the manifest and start it with `--controller-only --parent-pid <OBS PID>`. With separate installations set `CHIAKI_CONTROLLER_EXE` to the absolute path of chiaki.exe before starting OBS 33.0.3-ruhui.8 or later for automatic controller selection. The audio/video override applies only to that run. The tray icon opens the UI on demand. Controller-only connections keep the current window size.
+Extract the whole ChiakiForge bundle to a new folder and run `Start-ChiakiForge.bat`. OBS 33.0.3-ruhui.9 and later verify the bundled Chiaki against the manifest and start it with `--controller-only --parent-pid <OBS PID>`. With separate installations set `CHIAKI_CONTROLLER_EXE` to the absolute path of chiaki.exe before starting OBS 33.0.3-ruhui.8 or later for automatic controller selection. The audio/video override applies only to that run. The tray icon opens the UI on demand. Controller-only connections keep the current window size.
 
 OBS-managed sessions connect to the last successfully connected PS5, preferring LAN discovery. A single registered PS5 can be selected without history. With multiple consoles, select one manually first. Windows process handles track linked OBS instances, including crashes. Three seconds after the last one exits, Chiaki asks the connected PS5 to enter rest mode and exits.
 
