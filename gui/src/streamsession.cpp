@@ -521,6 +521,7 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 
 	chiaki_controller_state_set_idle(&keyboard_state);
 #ifdef Q_OS_WIN
+	chiaki_controller_state_set_idle(&menu_state);
 	chiaki_controller_state_set_idle(&projector_state);
 	connect(this, &StreamSession::ConnectedChanged, this, [this]{
 		delete projector_input;
@@ -1395,7 +1396,7 @@ void StreamSession::DpadSendFeedbackState()
 	chiaki_controller_state_or(&state, &state, &touch_state);
 #ifdef Q_OS_WIN
 	chiaki_controller_state_or(&state, &state, &projector_state);
-	state.buttons |= menu_buttons;
+	chiaki_controller_state_or(&state, &state, &menu_state);
 #endif
 
 	if(input_block)
@@ -1455,7 +1456,7 @@ void StreamSession::SendFeedbackState()
 	chiaki_controller_state_or(&state, &state, &touch_state);
 #ifdef Q_OS_WIN
 	chiaki_controller_state_or(&state, &state, &projector_state);
-	state.buttons |= menu_buttons;
+	chiaki_controller_state_or(&state, &state, &menu_state);
 #endif
 
 	if(input_block)

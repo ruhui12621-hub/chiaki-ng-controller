@@ -226,7 +226,7 @@ class StreamSession : public QObject
 		float PS_TOUCHPAD_MAX_X, PS_TOUCHPAD_MAX_Y;
 		ChiakiControllerState keyboard_state;
 #ifdef Q_OS_WIN
-		uint32_t menu_buttons = 0;
+		ChiakiControllerState menu_state{};
 		ChiakiControllerState projector_state;
 		QObject *projector_input = nullptr;
 #endif
@@ -406,7 +406,10 @@ class StreamSession : public QObject
 		void ReadMic(const QByteArray &micdata);
 
 #ifdef Q_OS_WIN
-		void SetMenuButtons(uint32_t buttons) { menu_buttons = buttons; SendFeedbackState(); }
+		void SetMenuState(const ChiakiControllerState &state) {
+            menu_state = state;
+            if(IsConnected()) SendFeedbackState();
+        }
 #endif
 		void BlockInput(bool block) { input_block = block ? 1 : 2; SendFeedbackState(); }
 

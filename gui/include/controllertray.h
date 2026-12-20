@@ -46,8 +46,8 @@ class ControllerTray final : public QObject
     std::unique_ptr<QmlMainWindow> window;
     bool pin_required = false;
     MenuApi menuApi{[this]{auto *s=engine.currentSession(); return s && s->IsConnected() && !pin_required;},
-        [this](uint32_t buttons) {
-            if(auto *s=engine.currentSession(); s && s->IsConnected()) s->SetMenuButtons(buttons);
+        [this](ChiakiControllerState state) {
+            if(auto *s=engine.currentSession()) s->SetMenuState(state);
         }};
     QMenu menu;
     QSystemTrayIcon tray;
@@ -194,6 +194,7 @@ public:
         connect(&engine, &SessionManager::sessionPinDialogRequested, this, [this] {
             if (!window || !window->isVisible()) {
                 pin_required = !window;
+                menuApi.cancel();
                 tray.showMessage(QStringLiteral("chiaki-ng"), QStringLiteral("请点击托盘图标输入主机 PIN"));
             }
         });

@@ -17,11 +17,16 @@ class MenuApi final : public QObject {
     QPointer<QLocalSocket> owner;
     QTimer tick;
     std::function<bool()> ready;
-    std::function<void(uint32_t)> send;
+    std::function<void(ChiakiControllerState)> send;
     QString file;
     uint32_t mask = 0;
     int remaining = 0, duration = 0;
-    bool held = false;
+    bool held = false, driving = false;
+    static ChiakiControllerState neutral() {
+        ChiakiControllerState state{};
+        chiaki_controller_state_set_idle(&state);
+        return state;
+    }
     quint64 generation = 0;
 
     static void reply(QLocalSocket *s, QByteArray result) {
@@ -34,48 +39,85 @@ class MenuApi final : public QObject {
         tick.stop();
         auto peer = owner;
         owner.clear();
-        if(held) { held = false; send(0); }
+        if(held) { held = false; send(neutral()); }
         remaining = 0;
+        driving = false;
         reply(peer, result);
     }
     void step() {
         if(!owner || !ready()) { finish("OFFLINE"); return; }
+        if(driving) return finish("TIMEOUT");
         if(held) {
             held = false;
-            send(0);
+            send(neutral());
             if(--remaining == 0) finish("OK");
             else tick.start(95);
         } else {
             held = true;
             tick.start(duration);
-            send(mask);
+            auto state = neutral();
+            state.buttons = mask;
+            send(state);
         }
     }
+    void invalid(QLocalSocket *s) {
+        if(owner == s) finish("INVALID");
+        else reply(s, "INVALID");
+    }
     void parse(QLocalSocket *s) {
-        if(s->bytesAvailable()>96) return reply(s,"INVALID");
+        if(s->bytesAvailable()>96) return invalid(s);
         if(!s->canReadLine()) return;
         const auto a = s->readLine().trimmed().split(' ');
+        // One request per acknowledgement. Only the live owner can refresh its lease.
+        if(s->bytesAvailable() || (owner == s && (!driving || a[0] != "drive")))
+            return invalid(s);
         if(a.size()==1 && a[0]=="status")
             return reply(s,!ready() ? "OFFLINE" : owner ? "BUSY" : "READY");
         if(a.size()==1 && a[0]=="stop") { cancel(); return reply(s,"OK"); }
-        if(!ready()) return reply(s,"OFFLINE");
-        if(owner) return reply(s,"BUSY");
+        if(!ready()) {
+            if(owner == s) return finish("OFFLINE");
+            return reply(s,"OFFLINE");
+        }
+        if(owner && owner != s) return reply(s,"BUSY");
+        if(a[0] == "drive") {
+            if(a.size() != 5) return invalid(s);
+            int values[4];
+            for(int i = 0; i < 4; ++i) {
+                bool ok = false;
+                values[i] = a[i+1].toInt(&ok);
+                if(!ok || QByteArray::number(values[i]) != a[i+1]) return invalid(s);
+            }
+            const auto [steer, throttle, brake, lease] = values;
+            if(steer < -32768 || steer > 32767 || throttle < 0 || throttle > 255 ||
+               brake < 0 || brake > 255 || lease < 50 || lease > 500) return invalid(s);
+            auto state = neutral();
+            state.left_x = steer;
+            state.r2_state = throttle;
+            state.l2_state = brake;
+            owner = s;
+            driving = held = true;
+            tick.start(lease);
+            send(state);
+            if(owner == s) s->write("OK\n");
+            return;
+        }
         static const QHash<QByteArray,uint32_t> keys{
             {"up",CHIAKI_CONTROLLER_BUTTON_DPAD_UP},{"down",CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN},
             {"left",CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT},{"right",CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT},
             {"cross",CHIAKI_CONTROLLER_BUTTON_CROSS},{"circle",CHIAKI_CONTROLLER_BUTTON_MOON},
             {"square",CHIAKI_CONTROLLER_BUTTON_BOX},{"triangle",CHIAKI_CONTROLLER_BUTTON_PYRAMID},
-            {"l1",CHIAKI_CONTROLLER_BUTTON_L1},{"r1",CHIAKI_CONTROLLER_BUTTON_R1}
+            {"l1",CHIAKI_CONTROLLER_BUTTON_L1},{"r1",CHIAKI_CONTROLLER_BUTTON_R1},
+            {"options",CHIAKI_CONTROLLER_BUTTON_OPTIONS}
         };
         if(a.size()!=4 || a[0]!="press" || !keys.contains(a[1])) return reply(s,"INVALID");
         int ms=a[2].toInt(), n=a[3].toInt();
         if(ms<60 || ms>1500 || n<1 || n>50 || (ms+95)*n>12000 ||
-           (n>1 && keys.value(a[1])<16)) return reply(s,"INVALID");
+           (n>1 && (keys.value(a[1])<16 || a[1]=="options"))) return reply(s,"INVALID");
         owner=s; mask=keys.value(a[1]); duration=ms; remaining=n;
         step();
     }
 public:
-    MenuApi(std::function<bool()> available, std::function<void(uint32_t)> output)
+    MenuApi(std::function<bool()> available, std::function<void(ChiakiControllerState)> output)
         : ready(available), send(output) {
         tick.setSingleShot(true);
         tick.setTimerType(Qt::PreciseTimer);
@@ -95,7 +137,7 @@ public:
                     s->deleteLater();
                 });
                 connect(s,&QLocalSocket::readyRead,this,[this,s,epoch]{
-                    if(epoch!=generation || owner==s) s->abort();
+                    if(epoch!=generation) s->abort();
                     else parse(s);
                 });
                 QTimer::singleShot(1500,s,[this,s]{if(owner!=s) s->abort();});
