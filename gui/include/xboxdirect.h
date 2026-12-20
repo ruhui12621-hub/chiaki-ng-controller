@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-AGPL-3.0-only-OpenSSL
+// Xbox feedback references: hifihedgehog/PadForge (PadForge Contributors,
+// 2025-2026, CC BY-NC-SA 4.0), via PadForgeTest. See docs/xbox-feedback.md
+// for source revisions, C++ changes, license scope and verification.
 #pragma once
 
 #include <algorithm>
@@ -15,6 +18,7 @@ class XboxDirect
 public:
     using Power = std::array<uint16_t, 4>; // low, high, left impulse, right impulse
 private:
+    // Vibration modes and time gates follow AtToImpulseTranslator.Evaluate.
     struct Effect {
         uint8_t mode = 0;
         uint8_t params[10] = {};
@@ -104,6 +108,8 @@ public:
         if (!bodyScale) return;
         if (now-lastAudio>100) power[0]=power[1]=0;
         lastAudio=now;
+        // PersonaHapticRumble.Follow at 48 kHz. Level and the silence floor
+        // from HapticToneReducer are applied when the motors are read.
         static const double weight = 1-std::exp(-1./960.); // 20 ms
         for (int i=4; i<length; i+=8) {
             int16_t stereo[2];

@@ -1,7 +1,8 @@
 chiaki-ng | Unofficial modifications by ruhui12621-hub
 
 Upstream: https://github.com/chiaki-ng/chiaki-ng
-Fork: https://github.com/ruhui12621-hub/chiaki-ng
+Parent: https://github.com/ruhui12621-hub/chiaki-ng
+Fork: https://github.com/ruhui12621-hub/chiaki-ng-controller
 
 Original work by Florian Markl and Chiaki contributors.
 chiaki-ng by Street Pea and contributors. Original notices remain in the sources.
@@ -32,8 +33,24 @@ chiaki-ng by Street Pea and contributors. Original notices remain in the sources
 2026-12-19  Add opt-in Xbox input and four-motor feedback directly in Chiaki
             for Windows, with no virtual DualSense or driver adapter required.
 
-2026-12-19  Automatically select DualSense/Edge before Xbox on Windows.
+2026-12-20  Automatically select DualSense/Edge before Xbox on Windows.
             Switch active input and feedback during a running PS5 session.
+
+2026-12-20  Document controller selection, feedback origins and replay tests.
+
+Xbox feedback credit
+--------------------
+Thanks to hifihedgehog and the PadForge contributors.
+Copyright (c) 2025-2026 PadForge Contributors
+https://github.com/hifihedgehog/PadForge/tree/089e659c0e0f1f981638794d89ffc81098f7800a
+PadForge license: https://creativecommons.org/licenses/by-nc-sa/4.0/
+The C++ feedback path in gui/include/xboxdirect.h follows the grip envelope
+(PersonaHapticRumble.cs, HapticToneReducer.cs) and vibration translation
+(AtToImpulseTranslator.cs) studied via the PadForge fork and PadForgeTest.
+Chiaki consumes Remote Play events directly and sends motor requests via
+SDL instead of PadForge's XboxImpulseHidWriter.cs. No endorsement implied.
+See docs/xbox-feedback.md in the corresponding source for revisions, changes,
+test results and licensing scope. Attribution grants no additional permissions.
 
 This modified program is distributed under the GNU Affero General Public
 License version 3 only with the additional OpenSSL permission in COPYING.

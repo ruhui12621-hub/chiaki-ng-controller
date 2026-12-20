@@ -8,11 +8,26 @@ With video disabled the client requests the lowest desktop preset (360p, 30 fps,
 
 For native PS5 haptics on Windows, connect a DualSense via USB and leave its audio device enabled. Native feedback, adaptive triggers, background controller input and the inherited channel fix are enabled by default. True Haptics Intensity starts at 100%. Ordinary rumble is a fallback when native output is unavailable.
 
+## Windows controller selection
+
+Connect the controller before or during a PS5 session. Windows builds select one supported controller for input and feedback. This works both in standalone Chiaki and when OBS starts it. No PadForge, PadForgeTest, virtual DualSense or extra virtual gamepad driver is required. Close any old virtual controller mapper before playing. A virtual DualSense can appear as a Sony device and take priority.
+
+| Connected controllers | What happens |
+| --- | --- |
+| Microsoft Xbox One / Series | Chiaki converts PS5 haptic audio into left and right grip rumble. Vibration effects can also drive both impulse triggers if SDL and the driver support them. Share (SDL Misc1) clicks the touchpad. |
+| DualSense or DualSense Edge | Chiaki uses its native controller path. Use USB and enable the controller's audio device for full haptics. |
+| Both | DualSense or Edge takes priority. Unplug it to return to Xbox without reconnecting to the PS5. Among devices of equal priority, the current one stays active. |
+| Neither | The PS5 session can stay open while you reconnect. Other gamepads retain the existing SDL handling. |
+
+Xbox motors cannot reproduce static trigger resistance. The automatic Xbox path requires a Microsoft vendor ID and an SDL Xbox One or Xbox 360 type. Third-party controllers may use the generic path. To restrict selection to Xbox, start `chiaki.exe --xbox-direct` or set `CHIAKI_XBOX_DIRECT=1`. Clear the override for automatic switching.
+
+Thanks to [hifihedgehog and the PadForge contributors](https://github.com/hifihedgehog/PadForge) for the grip and impulse-trigger algorithms that informed this implementation. See [algorithm sources, license and replay results](docs/xbox-feedback.md) and the [fork changelog](CHANGELOG.md).
+
 ## Windows controller tray
 
-In ChiakiForge, OBS starts Chiaki with `--controller-only --parent-pid <OBS PID>`. With separate installations set `CHIAKI_CONTROLLER_EXE` to the absolute path of chiaki.exe before starting OBS 33.0.3-ruhui.7 or later. The audio/video override applies only to that run. The tray icon opens the UI on demand. Controller-only connections keep the current window size.
+In ChiakiForge, OBS starts Chiaki with `--controller-only --parent-pid <OBS PID>`. With separate installations set `CHIAKI_CONTROLLER_EXE` to the absolute path of chiaki.exe before starting OBS 33.0.3-ruhui.8 or later for automatic controller selection. Earlier bundled OBS builds could hide Xbox devices. The audio/video override applies only to that run. The tray icon opens the UI on demand. Controller-only connections keep the current window size.
 
-OBS-managed sessions connect to the last successfully connected PS5, preferring LAN discovery. A single registered PS5 can be selected without history. With multiple consoles, select one manually first. Windows process handles track linked OBS instances, including crashes. Three seconds after the last one exits, Chiaki asks the connected PS5 to enter rest mode and exits without touching PadForge.
+OBS-managed sessions connect to the last successfully connected PS5, preferring LAN discovery. A single registered PS5 can be selected without history. With multiple consoles, select one manually first. Windows process handles track linked OBS instances, including crashes. Three seconds after the last one exits, Chiaki asks the connected PS5 to enter rest mode and exits.
 
 Start chiaki.exe yourself for independent play. In controller mode click the tray icon to connect manually. Closing the window hides it. Use the tray menu to quit. Starting OBS later leaves a running independent instance alone.
 
@@ -26,7 +41,7 @@ The receiver listens on a user-restricted local named pipe during a session. A d
 
 In **Settings → Controllers**, find **Remote Play Haptics Decoding Fix** between **Rumble Haptics** and **True Haptics Intensity**. It defaults to **on** and preserves your previous choice if you upgraded. Turn it off to compare with upstream processing.
 
-The fix runs on the native PS5 haptic audio path. It works with a physical DualSense over USB or a virtual DualSense, including one created by PadForge for an Xbox controller. A physical DualSense needs no adapter software. The switch does not change adaptive trigger resistance or the separate rumble emulation setting.
+The fix processes the PS5 haptic channels before resampling. It applies to USB DualSense playback and the audio that feeds Xbox grip rumble. It is separate from the PadForge-based loudness calculation. The switch does not change adaptive trigger resistance or the separate rumble emulation setting.
 
 ### Reproduce the left/right imbalance
 
@@ -65,7 +80,7 @@ The [detector](gui/include/xboxhaptics.h) looks for a repeating pattern in the [
 
 This is an **unofficial fork** maintained by [ruhui12621-hub](https://github.com/ruhui12621-hub). It builds on [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) by Street Pea and contributors, based on Chiaki by Florian Markl and contributors. See [dated changes](MODIFICATIONS.txt). Neither the upstream maintainers nor Sony Interactive Entertainment endorse this build.
 
-The program and this fork's modifications are distributed under the **GNU Affero General Public License, version 3 only**, with the additional OpenSSL permission in [COPYING](COPYING). The software comes without warranty. Bundled libraries retain their own licenses.
+The program and this fork's modifications are distributed under the **GNU Affero General Public License, version 3 only**, with the additional OpenSSL permission in [COPYING](COPYING). The software comes without warranty. Bundled libraries retain their own licenses. See the [PadForge attribution and licensing note](docs/xbox-feedback.md#credit-and-license) for the Xbox feedback work.
 
 Windows releases of the parent repository do not include the controller-only defaults.
 
