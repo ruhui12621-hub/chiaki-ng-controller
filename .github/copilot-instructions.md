@@ -20,7 +20,7 @@
   - run `build/test/chiaki-unit` (this is how project scripts run tests).
 - Packaging/build automation references:
   - AppImage path: `scripts/build-appimage.sh` (runs `build_appimage/test/chiaki-unit`).
-  - CI matrix examples: `.github/workflows/build-pr.yaml`, `.github/workflows/build-release.yaml`.
+  - Windows x64: `.github/workflows/build-pr.yaml` reuses `.github/workflows/build-msys2.yml`. Only main builds feed `.github/workflows/publish-windows.yml` and `.github/workflows/notify-chiakiforge.yml`.
 
 ## Project-specific conventions
 - Preserve init/fini lifecycle pairing in C code (`*_init` / `*_fini`) and propagate `ChiakiErrorCode` rather than introducing exceptions in `lib/`.

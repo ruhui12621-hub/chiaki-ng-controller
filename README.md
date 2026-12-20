@@ -74,7 +74,7 @@ The [detector](gui/include/xboxhaptics.h) looks for a repeating pattern in the [
 | Video scaling | New settings use the **Custom** video preset with **FSR 1** upscaling. This scales the image locally and does not raise the stream resolution. Existing saved choices take precedence. |
 | Local PS5 bitrate | At **1080p** on the local network, the default is **50 Mbps** when no nonzero bitrate is set. An explicit bitrate takes precedence. PS4 and internet streaming defaults are unchanged. |
 | Windows display | During streaming, button presses, held controls, touchpad input and significant stick or trigger movement reset the display idle timer. Sensor reports and small axis fluctuations are ignored. Normal idle timing resumes when input stops. |
-| Windows builds | Pushes to `main` trigger the [MSYS2 UCRT64 build](.github/workflows/build-msys2.yml). Download the artifact from the successful run for this repository. |
+| Windows builds | Pushes to `main` trigger the [MSYS2 UCRT64 build](.github/workflows/build-msys2.yml). Pull requests to `main` reuse its Windows build and tests without uploading artifacts. Successful main builds feed [Windows publishing](.github/workflows/publish-windows.yml) and [ChiakiForge sync](.github/workflows/notify-chiakiforge.yml). |
 
 ## License and source
 
