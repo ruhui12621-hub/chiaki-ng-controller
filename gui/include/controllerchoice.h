@@ -16,9 +16,9 @@ struct ControllerChoice
         return vendor == 0x045e && xboxType ? Xbox : Other;
     }
 
-    void consider(int candidate, Kind kind, bool current, bool xboxOnly)
+    void consider(int candidate, Kind kind, bool current)
     {
-        if (candidate < 0 || kind == Other || (xboxOnly && kind != Xbox))
+        if (candidate < 0 || kind == Other)
             return;
         if (kind > selected || (kind == selected && current)) {
             selected = kind;

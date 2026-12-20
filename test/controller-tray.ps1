@@ -20,13 +20,6 @@ function Start-Linked([int]$owner) {
 try {
     $bad = Start-Linked $PID
     if (!$bad.WaitForExit(10000) -or $bad.ExitCode -eq 0) { throw "Accepted unrelated PID" }
-    $directOwner = Start-TestObs
-    $direct = Start-Process -FilePath "./chiaki-ng-Win/chiaki.exe" -ArgumentList "--xbox-direct", "--controller-only", "--parent-pid", "$($directOwner.Id)" -PassThru
-    $app = $direct
-    Start-Sleep -Seconds 4
-    Assert-TrayRunning
-    $directOwner.Kill()
-    if (!$app.WaitForExit(12000) -or $app.ExitCode -ne 0) { throw "Xbox direct owner exit failed" }
     $one = Start-TestObs
     $app = Start-Linked $one.Id
     Start-Sleep -Seconds 4
@@ -50,7 +43,7 @@ try {
     Start-Sleep -Seconds 5
     Assert-TrayRunning
 } finally {
-    foreach ($proc in @($directOwner, $bad, $one, $two, $three, $extra, $app)) {
+    foreach ($proc in @($bad, $one, $two, $three, $extra, $app)) {
         if ($proc -and !$proc.HasExited) { $proc.Kill() }
     }
 }

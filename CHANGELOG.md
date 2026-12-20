@@ -4,6 +4,8 @@ Dates follow the commits in UTC+08:00. For the notice shipped with Windows build
 
 ## 2026-12-20
 
+- Use automatic controller selection for all Windows sessions. Retired the Xbox-only switch and old launcher environment overrides. Windows checks for held input on demand while preserving the normal SDL input and feedback cadence.
+
 - [Automatic selection and hotplug](https://github.com/ruhui12621-hub/chiaki-ng-controller/commit/5143e4f57ce785fbaf4268d7c7ddb4c08bd9c8da) replaced the separate Xbox launcher. DualSense and Edge take priority over Microsoft Xbox controllers. Switching releases the previous controller, clears its feedback and attaches the next one during the same PS5 session.
 - For automatic selection in the bundle, use OBS 33.0.3-ruhui.8 or later. Remove any old Xbox-only override and exit virtual controller mappers. Independent launches of Chiaki also support automatic selection.
 - Documented [PadForge credits and comparison results](docs/xbox-feedback.md). This documentation update changes no motor calculations.

@@ -134,14 +134,6 @@ int real_main(int argc, char *argv[])
 
 #ifdef Q_OS_WIN
 	// Raw Input correlated with XInput/WGI exposes USB Xbox impulse motors.
-	// Keep the explicit Xbox-only option for older shortcuts.
-	for (int i=1; i<argc; ++i)
-		if (!strcmp(argv[i], "--xbox-direct"))
-			qputenv("CHIAKI_XBOX_DIRECT", "1");
-	if (ControllerManager::XboxOnly() || qEnvironmentVariableIsSet("CHIAKIFORGE_CONTROLLER")) {
-		qunsetenv("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT");
-		qputenv("SDL_XINPUT_ENABLED", "1");
-	}
 	qputenv("SDL_JOYSTICK_RAWINPUT", "1");
 	qputenv("SDL_JOYSTICK_RAWINPUT_CORRELATE_XINPUT", "1");
 #endif
@@ -215,7 +207,6 @@ int real_main(int argc, char *argv[])
 	QCommandLineOption controller_option("controller-only", "Disable game audio and video for this run.");
 	QCommandLineOption parent_option("parent-pid", "Follow this OBS process in controller mode.", "pid");
 	parser.addOption(controller_option);
-	parser.addOption(QCommandLineOption("xbox-direct", "Use one Microsoft Xbox controller directly, without a virtual DualSense."));
 	parser.addOption(parent_option);
 #endif
 	parser.process(app);

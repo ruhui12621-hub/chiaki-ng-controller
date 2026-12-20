@@ -19,13 +19,13 @@ Connect the controller before or during a PS5 session. Windows builds select one
 | Both | DualSense or Edge takes priority. Unplug it to return to Xbox without reconnecting to the PS5. Among devices of equal priority, the current one stays active. |
 | Neither | The PS5 session can stay open while you reconnect. Other gamepads retain the existing SDL handling. |
 
-Xbox motors cannot reproduce static trigger resistance. The automatic Xbox path requires a Microsoft vendor ID and an SDL Xbox One or Xbox 360 type. Third-party controllers may use the generic path. To restrict selection to Xbox, start `chiaki.exe --xbox-direct` or set `CHIAKI_XBOX_DIRECT=1`. Clear the override for automatic switching.
+Xbox motors cannot reproduce static trigger resistance. The automatic Xbox path requires a Microsoft vendor ID and an SDL Xbox One or Xbox 360 type. Third-party controllers may use the generic path.
 
 Thanks to [hifihedgehog and the PadForge contributors](https://github.com/hifihedgehog/PadForge) for the grip and impulse-trigger algorithms that informed this implementation. See [algorithm sources, license and replay results](docs/xbox-feedback.md) and the [fork changelog](CHANGELOG.md).
 
 ## Windows controller tray
 
-In ChiakiForge, OBS starts Chiaki with `--controller-only --parent-pid <OBS PID>`. With separate installations set `CHIAKI_CONTROLLER_EXE` to the absolute path of chiaki.exe before starting OBS 33.0.3-ruhui.8 or later for automatic controller selection. Earlier bundled OBS builds could hide Xbox devices. The audio/video override applies only to that run. The tray icon opens the UI on demand. Controller-only connections keep the current window size.
+Extract the whole ChiakiForge bundle to a new folder and run `OBS/bin/64bit/obs64.exe`. OBS 33.0.3-ruhui.9 and later verify the bundled Chiaki against the manifest and start it with `--controller-only --parent-pid <OBS PID>`. With separate installations set `CHIAKI_CONTROLLER_EXE` to the absolute path of chiaki.exe before starting OBS 33.0.3-ruhui.8 or later for automatic controller selection. The audio/video override applies only to that run. The tray icon opens the UI on demand. Controller-only connections keep the current window size.
 
 OBS-managed sessions connect to the last successfully connected PS5, preferring LAN discovery. A single registered PS5 can be selected without history. With multiple consoles, select one manually first. Windows process handles track linked OBS instances, including crashes. Three seconds after the last one exits, Chiaki asks the connected PS5 to enter rest mode and exits.
 

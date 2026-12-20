@@ -15,10 +15,10 @@ int main()
     assert(C::classify(0x045e, 123, false) == C::Other);
     assert(C::classify(0x054c, 0x05c4, false) == C::Other);
     int previous = -1;
-    auto scan = [&](std::initializer_list<int> ids, int expected, bool forced=false) {
+    auto scan = [&](std::initializer_list<int> ids, int expected) {
         C choice;
         for (int id : ids)
-            choice.consider(id, id==2 ? ds : id==3 ? edge : xbox, id==previous, forced);
+            choice.consider(id, id==2 ? ds : id==3 ? edge : xbox, id==previous);
         assert(choice.id == expected);
         previous = choice.id;
     };
@@ -31,8 +31,9 @@ int main()
     scan({1}, 1);
     scan({}, -1);
     scan({2,1}, 2);
-    scan({2,1}, 1, true);
-    scan({2}, -1, true);
+    scan({2}, 2);
+    scan({2,4}, 2);
+    scan({4}, 4);
     XboxDirect motors;
     uint8_t effect[10]={80,255,0};
     motors.rumble(255,255,100);

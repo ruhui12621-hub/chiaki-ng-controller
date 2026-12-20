@@ -160,9 +160,14 @@ ControllerManager::ControllerManager(QObject *parent)
 	timer->setTimerType(Qt::PreciseTimer);
 #endif
 	timer->start(UPDATE_INTERVAL_MS);
-	auto move_timer = new QTimer(this);
-	connect(move_timer, &QTimer::timeout, this, &ControllerManager::CheckMoved);
-	move_timer->start(MOVE_CHECK_MS);
+	connect(&move_timer, &QTimer::timeout, this, &ControllerManager::CheckMoved);
+	move_timer.setInterval(MOVE_CHECK_MS);
+#ifdef Q_OS_WIN
+	// Only check for held controls after activity. SDL event polling stays at 4 ms.
+	move_timer.setSingleShot(true);
+#else
+	move_timer.start();
+#endif
 #endif
 
 	UpdateAvailableControllers();
@@ -179,6 +184,8 @@ ControllerManager::~ControllerManager()
 void ControllerManager::SetAllowJoystickBackgroundEvents(bool enabled)
 {
 	this->joystick_allow_background_events = enabled;
+	if(enabled)
+		ScheduleMoveCheck();
 }
 
 #if defined(Q_OS_WIN) && defined(CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER)
@@ -218,6 +225,14 @@ static bool HasHeldInput(SDL_GameController *pad)
 }
 #endif
 
+void ControllerManager::ScheduleMoveCheck()
+{
+#ifdef Q_OS_WIN
+	if(!move_timer.isActive() && !open_controllers.isEmpty() && (joystick_allow_background_events || is_app_active))
+		move_timer.start();
+#endif
+}
+
 void ControllerManager::CheckMoved()
 {
 #if defined(Q_OS_WIN) && defined(CHIAKI_GUI_ENABLE_SDL_GAMECONTROLLER)
@@ -243,6 +258,7 @@ void ControllerManager::CheckMoved()
 	if(this->moved)
 	{
 		this->moved = false;
+		ScheduleMoveCheck();
 		emit ControllerMoved();
 	}
 }
@@ -250,6 +266,8 @@ void ControllerManager::CheckMoved()
 void ControllerManager::SetIsAppActive(bool active)
 {
 	this->is_app_active = active;
+	if(active)
+		ScheduleMoveCheck();
 }
 
 void ControllerManager::SetButtonsByPos()
@@ -273,9 +291,9 @@ void ControllerManager::UpdateAvailableControllers()
 		const auto type = SDL_GameControllerTypeForIndex(i);
 		const auto kind = ControllerChoice::classify(SDL_JoystickGetDeviceVendor(i),
 			SDL_JoystickGetDeviceProduct(i), type == SDL_CONTROLLER_TYPE_XBOXONE || type == SDL_CONTROLLER_TYPE_XBOX360);
-		if (kind != ControllerChoice::Other || XboxOnly()) {
+		if (kind != ControllerChoice::Other) {
 			const int id = SDL_JoystickGetDeviceInstanceID(i);
-			choice.consider(id, kind, available_controllers.contains(id), XboxOnly());
+			choice.consider(id, kind, available_controllers.contains(id));
 			continue;
 		}
 #endif
@@ -419,7 +437,10 @@ void ControllerManager::ControllerEvent(SDL_Event event)
 #endif
 		|| (event.type == SDL_CONTROLLERAXISMOTION
 			&& IsActiveAxis(static_cast<SDL_GameControllerAxis>(event.caxis.axis), event.caxis.value)))
+	{
 		moved = true;
+		ScheduleMoveCheck();
+	}
 #endif
 	open_controllers[device_id]->UpdateState(event);
 }
@@ -446,6 +467,8 @@ Controller *ControllerManager::OpenController(int device_id)
 		}
 		open_controllers[device_id] = controller;
 	}
+	// A held button on a newly attached pad may not generate a down event.
+	ScheduleMoveCheck();
 	controller->Ref();
 	return controller;
 }
@@ -453,6 +476,12 @@ Controller *ControllerManager::OpenController(int device_id)
 void ControllerManager::ControllerClosed(Controller *controller)
 {
 	open_controllers.remove(controller->GetDeviceID());
+#ifdef Q_OS_WIN
+	if(open_controllers.isEmpty()) {
+		move_timer.stop();
+		moved = false;
+	}
+#endif
 }
 
 Controller::Controller(int device_id, ControllerManager *manager)

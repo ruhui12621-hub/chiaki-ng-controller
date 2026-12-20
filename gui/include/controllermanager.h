@@ -35,11 +35,13 @@ class ControllerManager : public QObject
 		bool creating_controller_mapping;
 		bool joystick_allow_background_events;
 		bool is_app_active;
+		QTimer move_timer{this};
 		bool moved = false;
 		bool xbox_selected = false;
 		uint8_t dualsense_intensity;
 
 		void ControllerClosed(Controller *controller);
+		void ScheduleMoveCheck();
 		void CheckMoved();
 
 	private slots:
@@ -51,16 +53,6 @@ class ControllerManager : public QObject
 
 	public:
 		static ControllerManager *GetInstance();
-		static bool XboxOnly()
-		{
-#ifdef Q_OS_WIN
-			static const bool enabled = qgetenv("CHIAKI_XBOX_DIRECT") == "1";
-			return enabled;
-#else
-			return false;
-#endif
-		}
-
 		ControllerManager(QObject *parent = nullptr);
 		~ControllerManager();
 		void SetButtonsByPos();
