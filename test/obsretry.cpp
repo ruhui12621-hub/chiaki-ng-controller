@@ -27,4 +27,19 @@ int main()
     r.stop();
     r.connected();
     assert(r.failed() == 0);
+    r.start(true);
+    for (int delay : {2000, 4000, 8000}) {
+        assert(r.manual && r.begin() && r.failed() == delay);
+        r.resume();
+    }
+    assert(r.begin() && r.failed() == -1 && !r.manual);
+    r.start(true);
+    assert(r.begin());
+    r.connected();
+    assert(!r.manual && r.failed() == 0);
+    r.start(true);
+    assert(r.begin() && r.failed() == 2000);
+    r.stop();
+    r.resume();
+    assert(!r.manual && !r.begin());
 }

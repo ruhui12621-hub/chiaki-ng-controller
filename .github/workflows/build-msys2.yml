@@ -74,9 +74,11 @@ jobs:
           pip install protobuf
           pacman -S git make unzip zip --noconfirm
 
-      - name: Test managed retries and existing haptics behavior
+      - name: Test Windows thread cleanup, connection retries and existing haptics behavior
         run: |
           set -e
+          gcc -std=gnu11 -Ilib/include test/threadhandles.c lib/src/thread.c lib/src/time.c -o threadhandles.exe
+          ./threadhandles.exe
           for test in obsretry xboxhaptics xboxdirect controllerchoice; do
             g++ -std=c++17 -Igui/include test/$test.cpp -o "$test.exe"
             ./"$test.exe"
@@ -120,6 +122,24 @@ jobs:
           for module in Controls Controls/Material Layouts; do
             test -s "chiaki-ng-Win/qml/QtQuick/$module/qmldir"
           done
+
+          # The portable app uses Material. Stage optional styles outside the
+          # archive and exercise the remaining controls without the SDK on PATH.
+          mkdir -p build/optional-styles
+          for style in Fusion Imagine Universal; do
+            mv "chiaki-ng-Win/qml/QtQuick/Controls/$style" "chiaki-ng-Win/Qt6QuickControls2$style.dll" "chiaki-ng-Win/Qt6QuickControls2${style}StyleImpl.dll" build/optional-styles/
+          done
+          g++ -std=c++17 test/portableqml.cpp $(pkg-config --cflags --libs Qt6Qml Qt6Gui Qt6Core) -o chiaki-ng-Win/portableqml.exe
+
+      - name: Test packaged QML at high DPI without SDK fallback
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:QT_SCALE_FACTOR = '1.5'
+          ./chiaki-ng-Win/portableqml.exe
+          if ($LASTEXITCODE -ne 0) { throw "Portable Qt controls failed to load" }
+          Remove-Item -LiteralPath ./chiaki-ng-Win/portableqml.exe
 
       - name: Test controller tray startup and OBS lifecycle
         shell: pwsh

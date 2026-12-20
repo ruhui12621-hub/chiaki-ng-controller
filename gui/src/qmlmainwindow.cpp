@@ -2549,8 +2549,6 @@ QmlMainWindow::QmlMainWindow(const StreamSessionConnectInfo &connect_info)
         setVideoMode(VideoMode::Zoom);
     else if (connect_info.stretch)
         setVideoMode(VideoMode::Stretch);
-
-    connect(session, &StreamSession::SessionQuit, qGuiApp, &QGuiApplication::quit);
 }
 
 QmlMainWindow::~QmlMainWindow()
@@ -5175,7 +5173,9 @@ renderer_backend_ready:
         backend = new QmlBackend(settings, this);
     }
     stats_overlay_widget = new StatsOverlayWidget(this, backend);
-    connect(backend, &QmlBackend::sessionChanged, this, [this, exit_app_on_stream_exit](StreamSession *s) {
+    if (direct_stream || exit_app_on_stream_exit)
+        connect(backend, &QmlBackend::sessionEnded, qGuiApp, &QGuiApplication::quit);
+    connect(backend, &QmlBackend::sessionChanged, this, [this](StreamSession *s) {
         const bool preserve_startup_warmup = s && startup_warmup_preserve_next_session_change;
         startup_warmup_preserve_next_session_change = false;
         session = s;
@@ -5264,10 +5264,6 @@ renderer_backend_ready:
             }
             startup_video_visible_pending.storeRelease(0);
         }
-        if(session && exit_app_on_stream_exit)
-        {
-            connect(session, &StreamSession::SessionQuit, qGuiApp, &QGuiApplication::quit);
-        }
         if(!session)
         {
             {
@@ -5330,7 +5326,15 @@ renderer_backend_ready:
 
     QTimer *dropped_frames_timer = new QTimer(this);
     dropped_frames_timer->setInterval(1000);
-    dropped_frames_timer->start();
+    auto update_frame_timer = [this, dropped_frames_timer]() {
+        if (isVisible() && session && session->VideoEnabled())
+            dropped_frames_timer->start();
+        else
+            dropped_frames_timer->stop();
+    };
+    connect(this, &QWindow::visibleChanged, this, update_frame_timer);
+    connect(backend, &QmlBackend::sessionChanged, this, update_frame_timer);
+    update_frame_timer();
     connect(dropped_frames_timer, &QTimer::timeout, this, [this]() {
         int dropped_frames_next = dropped_frames_current.fetchAndStoreRelaxed(0);
         if (dropped_frames != dropped_frames_next) {

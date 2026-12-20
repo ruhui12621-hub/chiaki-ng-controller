@@ -1,6 +1,6 @@
 #pragma once
 
-// One budget per OBS-managed session. A real handshake resets the budget.
+// Standalone retries end at the first handshake. OBS can also recover a lost session.
 class ObsRetry
 {
 public:
@@ -8,8 +8,9 @@ public:
     Phase phase = Phase::Idle;
     int failures = 0;
 
-    void start() { failures = 0; phase = Phase::Discovering; }
-    void stop() { phase = Phase::Idle; }
+    bool manual = false;
+    void start(bool standalone = false) { manual = standalone; failures = 0; phase = Phase::Discovering; }
+    void stop() { manual = false; phase = Phase::Idle; }
     bool begin()
     {
         if (phase != Phase::Discovering) return false;
@@ -19,6 +20,7 @@ public:
     void connected()
     {
         if (phase != Phase::Connecting) return;
+        if (manual) return stop();
         phase = Phase::Connected;
         failures = 0;
     }

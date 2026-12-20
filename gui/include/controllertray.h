@@ -156,8 +156,8 @@ public:
         return true;
     }
 
-    explicit ControllerTray(Settings *settings)
-        : settings(settings), backend(settings, nullptr), tray(QGuiApplication::windowIcon())
+    explicit ControllerTray(Settings *settings, bool managed)
+        : settings(settings), backend(settings, nullptr, managed), tray(QGuiApplication::windowIcon())
     {
         tray.setToolTip(QStringLiteral("chiaki-ng"));
         menu.addAction(QStringLiteral("打开 chiaki-ng"), this, &ControllerTray::openWindow);
@@ -172,8 +172,8 @@ public:
                 pin_required = false;
         });
         connect(&backend, &QmlBackend::sessionPinDialogRequested, this, [this] {
-            if (!window) {
-                pin_required = true;
+            if (!window || !window->isVisible()) {
+                pin_required = !window;
                 tray.showMessage(QStringLiteral("chiaki-ng"), QStringLiteral("请点击托盘图标输入主机 PIN"));
             }
         });
@@ -214,7 +214,7 @@ int runControllerTray(QGuiApplication &app, Settings *settings, DWORD pid)
             return 0;
     }
     app.setQuitOnLastWindowClosed(false);
-    ControllerTray controller(settings);
+    ControllerTray controller(settings, pid != 0);
     if (pid && !controller.follow(pid, endpoint))
         return 1;
     return app.exec();

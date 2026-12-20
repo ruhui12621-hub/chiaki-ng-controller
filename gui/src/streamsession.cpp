@@ -40,7 +40,6 @@
 // DualSense touchpad is 1919 x 1079
 #define PS5_TOUCHPAD_MAX_X 1919.0f
 #define PS5_TOUCHPAD_MAX_Y 1079.0f
-#define SESSION_RETRY_SECONDS 20
 #define HAPTIC_RUMBLE_MIN_STRENGTH 100
 
 #define MICROPHONE_SAMPLES 480
@@ -704,13 +703,21 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 			this, &StreamSession::PumpXboxMotors);
 	}
 	UpdateGamepads();
-	QTimer *packet_loss_timer = new QTimer(this);
+	video_enabled = !(connect_info.audio_video_disabled & CHIAKI_VIDEO_DISABLED);
+	packet_loss_timer = new QTimer(this);
 	packet_loss_timer->setInterval(200);
-	packet_loss_timer->start();
+	connect(this, &StreamSession::ConnectedChanged, this, [this]() {
+		SetStatisticsVisible(statistics_visible);
+	});
 	connect(packet_loss_timer, &QTimer::timeout, this, [this]() {
-		if(packet_loss_history.size() > 10)
+		auto &stream = session.stream_connection;
+		if(!connected || chiaki_mutex_trylock(&stream.packet_stats.mutex) != CHIAKI_ERR_SUCCESS)
+			return;
+		const double sample = stream.congestion_control.packet_loss;
+		chiaki_mutex_unlock(&stream.packet_stats.mutex);
+		if(packet_loss_history.size() >= 10)
 			packet_loss_history.takeFirst();
-		packet_loss_history.append(session.stream_connection.congestion_control.packet_loss);
+		packet_loss_history.append(sample);
 		double packet_loss = 0;
 		for(auto v : std::as_const(packet_loss_history))
 			packet_loss += v / packet_loss_history.size();
@@ -719,9 +726,15 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 			average_packet_loss = packet_loss;
 			emit AveragePacketLossChanged();
 		}
-		if(session.stream_connection.video_receiver)
+		// Stream teardown frees the receiver under state_mutex. Skip a busy
+		// sample and release the lock before notifying any UI code.
+		if(video_enabled && chiaki_mutex_trylock(&stream.state_mutex) == CHIAKI_ERR_SUCCESS)
 		{
-			int32_t total = chiaki_video_receiver_get_frames_lost_total(session.stream_connection.video_receiver);
+			auto *receiver = stream.video_receiver;
+			const int32_t total = receiver ? chiaki_video_receiver_get_frames_lost_total(receiver) : -1;
+			chiaki_mutex_unlock(&stream.state_mutex);
+			if(total < 0)
+				return;
 			if(total > pending_frames_lost)
 			{
 				frames_lost += total - pending_frames_lost;
@@ -732,6 +745,15 @@ StreamSession::StreamSession(const StreamSessionConnectInfo &connect_info, QObje
 	});
 
 	StartAudioOutDrainThread();
+}
+
+void StreamSession::SetStatisticsVisible(bool visible)
+{
+	statistics_visible = visible;
+	if(visible && connected)
+		packet_loss_timer->start();
+	else
+		packet_loss_timer->stop();
 }
 
 StreamSession::~StreamSession()
@@ -851,8 +873,7 @@ StreamSession::~StreamSession()
 
 void StreamSession::Start()
 {
-	if(!connect_timer.isValid())
-		connect_timer.start();
+	connecting = true;
 	ChiakiErrorCode err = chiaki_session_start(&session);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
@@ -2495,18 +2516,14 @@ void StreamSession::Event(ChiakiEvent *event)
 	switch(event->type)
 	{
 		case CHIAKI_EVENT_CONNECTED:
-			connect_timer.invalidate();
+			connecting = false;
 			connected = true;
-			emit ConnectedChanged();
+			emit ConnectedChanged(true);
 			break;
 		case CHIAKI_EVENT_QUIT:
-			if(!external_retry && !connected && !holepunch_session && chiaki_quit_reason_is_error(event->quit.reason) && connect_timer.elapsed() < SESSION_RETRY_SECONDS * 1000)
-			{
-				QTimer::singleShot(SESSION_RETRY_SECONDS / 3, this, &StreamSession::Start);
-				return;
-			}
+			connecting = false;
 			connected = false;
-			emit ConnectedChanged();
+			emit ConnectedChanged(false);
 			emit SessionQuit(event->quit.reason, event->quit.reason_str ? QString::fromUtf8(event->quit.reason_str) : QString());
 			break;
 		case CHIAKI_EVENT_REGIST:

@@ -90,14 +90,29 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_thread_create(ChiakiThread *thread, ChiakiT
 	return CHIAKI_ERR_SUCCESS;
 }
 
+#ifdef _WIN32
+// A successful join consumes the handle. A timeout leaves it available for
+// the owner's next wait (e.g. discovery cancellation).
+static ChiakiErrorCode join_windows(ChiakiThread *thread, void **retval, DWORD timeout)
+{
+	if(!thread->thread)
+		return CHIAKI_ERR_THREAD;
+	DWORD result = WaitForSingleObject(thread->thread, timeout);
+	if(result == WAIT_TIMEOUT)
+		return CHIAKI_ERR_TIMEOUT;
+	if(result != WAIT_OBJECT_0 || !CloseHandle(thread->thread))
+		return CHIAKI_ERR_THREAD;
+	thread->thread = NULL;
+	if(retval)
+		*retval = thread->ret;
+	return CHIAKI_ERR_SUCCESS;
+}
+#endif
+
 CHIAKI_EXPORT ChiakiErrorCode chiaki_thread_join(ChiakiThread *thread, void **retval)
 {
 #if _WIN32
-	int r = WaitForSingleObject(thread->thread, INFINITE);
-	if(r != WAIT_OBJECT_0)
-		return CHIAKI_ERR_THREAD;
-	if(retval)
-		*retval = thread->ret;
+	return join_windows(thread, retval, INFINITE);
 #else
 	int r = pthread_join(thread->thread, retval);
 	if(r != 0)
@@ -304,11 +319,7 @@ static void set_timeout(struct timespec *timeout, uint64_t ms_from_now)
 CHIAKI_EXPORT ChiakiErrorCode chiaki_thread_timedjoin(ChiakiThread *thread, void **retval, uint64_t timeout_ms)
 {
 #if _WIN32
-	int r = WaitForSingleObject(thread->thread, timeout_ms);
-	if(r != WAIT_OBJECT_0)
-		return CHIAKI_ERR_THREAD;
-	if(retval)
-		*retval = thread->ret;
+	return join_windows(thread, retval, timeout_ms < INFINITE ? (DWORD)timeout_ms : INFINITE - 1);
 #elif defined(__ANDROID__)
 	// Android Bionic lacks pthread_clockjoin_np/pthread_timedjoin_np.
 	// Use a helper thread + condvar to implement timed join portably.

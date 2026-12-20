@@ -24,7 +24,9 @@ static void *congestion_control_thread_func(void *user)
 		chiaki_packet_stats_get(control->stats, true, &received, &lost);
 		ChiakiTakionCongestionPacket packet = { 0 };
 		uint64_t total = received + lost;
+		chiaki_mutex_lock(&control->stats->mutex);
 		control->packet_loss = total > 0 ? (double)lost / total : 0;
+		chiaki_mutex_unlock(&control->stats->mutex);
 		if(control->packet_loss > control->packet_loss_max)
 		{
 			CHIAKI_LOGD(control->takion->log, "Clamping reported packet loss: measured=%.1f%% reported_max=%.1f%%",
@@ -48,7 +50,9 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_congestion_control_start(ChiakiCongestionCo
 	control->takion = takion;
 	control->stats = stats;
 	control->packet_loss_max = packet_loss_max;
+	chiaki_mutex_lock(&stats->mutex);
 	control->packet_loss = 0;
+	chiaki_mutex_unlock(&stats->mutex);
 
 	ChiakiErrorCode err = chiaki_bool_pred_cond_init(&control->stop_cond);
 	if(err != CHIAKI_ERR_SUCCESS)

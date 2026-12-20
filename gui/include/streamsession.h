@@ -39,6 +39,7 @@
 #include <QMouseEvent>
 #include <QMutex>
 #include <QTimer>
+#include <atomic>
 #include <QQueue>
 #include <QElapsedTimer>
 #include <QThread>
@@ -168,7 +169,8 @@ class StreamSession : public QObject
 		ChiakiSession session;
 		ChiakiOpusDecoder opus_decoder;
 		ChiakiOpusEncoder opus_encoder;
-		bool connected;
+		std::atomic_bool connected{false};
+		std::atomic_bool connecting{false};
 		bool muted;
 		bool mic_connected;
 		bool port_guessing_enabled;
@@ -249,7 +251,6 @@ class StreamSession : public QObject
 		RumbleHapticsIntensity rumble_haptics_intensity;
 		bool start_mic_unmuted;
 		bool session_started;
-		bool external_retry = false;
 
 		ChiakiFfmpegDecoder *ffmpeg_decoder;
 		void TriggerFfmpegFrameAvailable();
@@ -314,7 +315,9 @@ class StreamSession : public QObject
 		bool mic_ring_overflow_logged = false;
 		QAtomicInteger<bool> mic_active = true;
 		QMap<Qt::Key, int> key_map;
-		QElapsedTimer connect_timer;
+		QTimer *packet_loss_timer = nullptr;
+		bool statistics_visible = false;
+		bool video_enabled = false;
 
 		void StartAudioOutDrainThread();
 		void StopAudioOutDrainThread();
@@ -356,9 +359,10 @@ class StreamSession : public QObject
 		explicit StreamSession(const StreamSessionConnectInfo &connect_info, QObject *parent = nullptr);
 		~StreamSession();
 
-		void UseExternalRetry() { external_retry = true; }
+		void SetStatisticsVisible(bool visible);
+		bool VideoEnabled() const { return video_enabled; }
 		bool IsConnected()	{ return connected; }
-		bool IsConnecting()	{ return connect_timer.isValid(); }
+		bool IsConnecting()	{ return connecting; }
 
 		void Start();
 		void Stop();
@@ -414,7 +418,7 @@ class StreamSession : public QObject
 		void DataHolepunchProgress(bool finished);
 		void AutoRegistSucceeded(const ChiakiRegisteredHost &host);
 		void NicknameReceived(QString nickname);
-		void ConnectedChanged();
+		void ConnectedChanged(bool connected);
 		void MeasuredBitrateChanged();
 		void AveragePacketLossChanged();
 		void FramesLostChanged();

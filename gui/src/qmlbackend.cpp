@@ -282,12 +282,14 @@ void QmlRegist::regist_cb(ChiakiRegistEvent *event, void *user)
     }
 }
 
-QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
+QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window, bool managed)
     : QObject(window)
     , settings(settings)
     , settings_qml(new QmlSettings(settings, this))
     , window(window)
     , tray_mode(!window)
+    , obs_managed(managed)
+    , psn_deferred(managed)
 {
     qt_msg_handler = qInstallMessageHandler(msg_handler);
 
@@ -414,7 +416,7 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     });
     connect(wakeup_start_timer, &QTimer::timeout, this, [this]
     {
-        if (obs_retry.phase == ObsRetry::Phase::Connecting) {
+        if (!obs_retry.manual && obs_retry.phase == ObsRetry::Phase::Connecting) {
             teardownSession();
             retryObsConnection();
             emit sessionChanged(nullptr);
@@ -439,7 +441,32 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
             qCWarning(chiakiGui) << "Failed to resend Wakeup packet:" << e.what();
         }
     });
-    psn_auto_connect_timer->start(PSN_INTERNET_WAIT_SECONDS * 1000);
+    obs_timer.setSingleShot(true);
+    connect(&obs_timer, &QTimer::timeout, this, [this] {
+        if (session || obs_paused)
+            return;
+        if (obs_retry.phase == ObsRetry::Phase::Backoff)
+            obs_retry.resume();
+        else if (obs_retry.phase == ObsRetry::Phase::Discovering)
+            obs_remote = true;
+        else
+            return;
+
+        if (obs_retry.manual) {
+            if (obs_retry.begin()) {
+                const auto info = session_info;
+                createSession(info);
+            }
+            return;
+        }
+        tryLastPS5();
+        if (!session && obs_retry.phase == ObsRetry::Phase::Discovering) {
+            if (!obs_remote)
+                obs_timer.start(6000);
+            else if (psn_deferred)
+                refreshPsnToken();
+        }
+    });
     sleep_inhibit = new SystemdInhibit(QGuiApplication::applicationName(), tr("Remote Play session"), "sleep", "delay", this);
     connect(sleep_inhibit, &SystemdInhibit::sleep, this, &QmlBackend::goToSleep);
     connect(sleep_inhibit, &SystemdInhibit::resume, this, &QmlBackend::resumeFromSleep);
@@ -453,7 +480,8 @@ QmlBackend::QmlBackend(Settings *settings, QmlMainWindow *window)
     connect(windows_wake_sleep, &WindowsWakeSleep::wokeUp, this, &QmlBackend::resumeFromSleep);
     connect(windows_wake_sleep, &WindowsWakeSleep::sleeping, this, &QmlBackend::goToSleep);
 #endif
-    refreshPsnToken();
+    if (!obs_managed)
+        refreshPsnToken();
 }
 
 bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_opengl_renderer)
@@ -513,6 +541,14 @@ bool QmlBackend::prepareFrameForPresentation(ChiakiFfmpegFrame &frame, bool use_
 void QmlBackend::attachWindow(QmlMainWindow *main_window)
 {
     window = main_window;
+    if (psn_deferred)
+        refreshPsnToken();
+    connect(window, &QWindow::visibleChanged, this, [this](bool visible) {
+        if (session)
+            session->SetStatisticsVisible(visible);
+    });
+    if (session)
+        session->SetStatisticsVisible(window->isVisible());
     connect(settings_qml, &QmlSettings::placeboChanged, window, &QmlMainWindow::updatePlacebo);
     connect(settings_qml,
             &QmlSettings::vSyncEnabledChanged,
@@ -539,12 +575,6 @@ void QmlBackend::startObsConnection()
 {
     obs_retry.start();
     obs_remote = false;
-    obs_timer.setSingleShot(true);
-    connect(&obs_timer, &QTimer::timeout, this, [this] {
-        obs_remote = true;
-        obs_retry.resume();
-        tryLastPS5();
-    });
     connect(this, &QmlBackend::hostsChanged, this, &QmlBackend::tryLastPS5, Qt::QueuedConnection);
     obs_timer.start(6000);
     tryLastPS5();
@@ -559,6 +589,7 @@ void QmlBackend::cancelObsConnection()
 
 void QmlBackend::retryObsConnection()
 {
+    const bool manual = obs_retry.manual;
     const int delay = obs_retry.failed();
     if (delay != 0) {
         // A failed wake or construction must not leave the next attempt waiting
@@ -569,14 +600,14 @@ void QmlBackend::retryObsConnection()
         wakeup_resend_timer->stop();
         if (delay > 0)
             obs_timer.start(delay);
-        else
+        else if (!manual)
             emit obsRetriesExhausted();
     }
 }
 
 void QmlBackend::tryLastPS5()
 {
-    if (obs_paused || obs_retry.phase != ObsRetry::Phase::Discovering || session)
+    if (obs_retry.manual || obs_paused || obs_retry.phase != ObsRetry::Phase::Discovering || session)
         return;
     if (!(settings->GetAudioVideoDisabled() & CHIAKI_VIDEO_DISABLED))
         return cancelObsConnection();
@@ -681,6 +712,8 @@ void QmlBackend::updateAudioVolume()
 void QmlBackend::goToSleep()
 {
     qCInfo(chiakiGui) << "About to sleep";
+    if (obs_retry.manual)
+        cancelObsConnection();
     if (session) {
         if (this->settings->GetSuspendAction() == SuspendAction::Sleep)
             session->GoToBed();
@@ -747,6 +780,7 @@ void QmlBackend::profileChanged()
         settings->deleteLater();
     settings_allocd = true;
     settings = settings_copy;
+    setAllowJoystickBackgroundEvents();
     emit hostsChanged();
     updateControllerMappings();
     connect(settings, &Settings::RegisteredHostsUpdated, this, &QmlBackend::hostsChanged);
@@ -1066,6 +1100,8 @@ void QmlBackend::startSession(bool emit_session_changed)
         teardownSession();
         emit sessionChanged(nullptr);
         retryObsConnection();
+        if (obs_retry.phase != ObsRetry::Phase::Backoff)
+            emit sessionEnded();
         emit error(tr("Stream failed"), tr("Failed to start Stream Session: %1").arg(e.what()));
         return;
     }
@@ -1242,12 +1278,18 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
         session = new StreamSession(session_info, this);
     } catch (const Exception &e) {
         retryObsConnection();
+        if (obs_retry.phase != ObsRetry::Phase::Backoff)
+            emit sessionEnded();
         emit error(tr("Stream failed"), tr("Failed to initialize Stream Session: %1").arg(e.what()));
         return;
     }
 
-    if (obs_retry.phase == ObsRetry::Phase::Connecting)
-        session->UseExternalRetry();
+    if (obs_retry.phase == ObsRetry::Phase::Idle && connect_info.duid.isEmpty() && !connect_info.auto_regist) {
+        obs_retry.start(true);
+        obs_retry.begin();
+    }
+    if (window)
+        session->SetStatisticsVisible(window->isVisible());
     session->SetXboxHaptics(settings_qml->xboxHaptics());
     connect(settings_qml, &QmlSettings::xboxHapticsChanged, session, [settings = settings_qml, stream = session]() {
         stream->SetXboxHaptics(settings->xboxHaptics());
@@ -1338,6 +1380,8 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
 
         teardownSession();
         emit sessionChanged(session);
+        if (obs_retry.phase != ObsRetry::Phase::Backoff)
+            emit sessionEnded();
 
         sleep_inhibit->release();
         setDiscoveryEnabled(true);
@@ -1370,11 +1414,11 @@ void QmlBackend::createSession(const StreamSessionConnectInfo &connect_info)
 
     connect(session, &StreamSession::AutoRegistSucceeded, this, &QmlBackend::finishAutoRegister);
 
-    connect(session, &StreamSession::ConnectedChanged, this, [this, session_for_connections]() {
+    connect(session, &StreamSession::ConnectedChanged, this, [this, session_for_connections](bool established) {
         if (session != session_for_connections)
             return;
 
-        if (session_for_connections->IsConnected()) {
+        if (established) {
             obs_retry.connected();
             if (chiaki_target_is_ps5(session_info.target) && !session_info.registered_mac.isEmpty())
                 settings->SetLastPS5(session_info.registered_mac);
@@ -1441,8 +1485,10 @@ bool QmlBackend::closeRequested()
         }
     }
 
-    if (stop)
+    if (stop) {
+        cancelObsConnection();
         session->Stop();
+    }
 
     return false;
 }
@@ -1466,7 +1512,7 @@ void QmlBackend::wakeUpHost(int index, QString nickname)
     if (!nickname.isEmpty())
     {
         waking_sleeping_nicknames.append(nickname);
-        QTimer::singleShot(WAKEUP_PSN_IGNORE_SECONDS * 1000, [this, nickname]{
+        QTimer::singleShot(WAKEUP_PSN_IGNORE_SECONDS * 1000, this, [this, nickname]{
             waking_sleeping_nicknames.removeOne(nickname);
             emit hostsChanged();
         });
@@ -1738,7 +1784,7 @@ void QmlBackend::connectToHostImpl(int index, QString nickname)
             return;
         }
         waking_sleeping_nicknames.append(nickname);
-        QTimer::singleShot(WAKEUP_PSN_IGNORE_SECONDS * 1000, [this, nickname]{
+        QTimer::singleShot(WAKEUP_PSN_IGNORE_SECONDS * 1000, this, [this, nickname]{
             waking_sleeping_nicknames.removeOne(nickname);
             emit hostsChanged();
         });
@@ -1848,8 +1894,8 @@ void QmlBackend::stopSession(bool sleep)
     if (!session_info.nickname.isEmpty())
     {
         waking_sleeping_nicknames.append(session_info.nickname);
-        QTimer::singleShot(WAKEUP_PSN_IGNORE_SECONDS * 1000, [this]{
-            waking_sleeping_nicknames.removeOne(session_info.nickname);
+        QTimer::singleShot(WAKEUP_PSN_IGNORE_SECONDS * 1000, this, [this, nickname = session_info.nickname]{
+            waking_sleeping_nicknames.removeOne(nickname);
             emit hostsChanged();
         });
     }
@@ -2034,7 +2080,7 @@ bool QmlBackend::sendWakeup(const QString &host, const QByteArray &regist_key, b
 
 void QmlBackend::setAllowJoystickBackgroundEvents()
 {
-    ControllerManager::GetInstance()->SetAllowJoystickBackgroundEvents(settings->GetAllowJoystickBackgroundEvents());
+    ControllerManager::GetInstance()->SetAllowJoystickBackgroundEvents(obs_managed || settings->GetAllowJoystickBackgroundEvents());
 }
 
 void QmlBackend::setIsAppActive()
@@ -2539,7 +2585,7 @@ void QmlBackend::updateDiscoveryHosts()
                 QString nickname = host.host_name;
                 wakeup_nickname = nickname;
                 waking_sleeping_nicknames.append(nickname);
-                QTimer::singleShot(WAKEUP_PSN_IGNORE_SECONDS * 1000, [this, nickname]{
+                QTimer::singleShot(WAKEUP_PSN_IGNORE_SECONDS * 1000, this, [this, nickname]{
                     waking_sleeping_nicknames.removeOne(nickname);
                     emit hostsChanged();
                 });
@@ -2827,6 +2873,7 @@ QList<PsnHost> QmlBackend::updatePsnHostsThread(QString psn_token, uint32_t log_
 
 void QmlBackend::refreshPsnToken()
 {
+    psn_deferred = false;
     QString expiry_s = settings->GetPsnAuthTokenExpiry();
     QString refresh = settings->GetPsnRefreshToken();
     if(expiry_s.isEmpty() || refresh.isEmpty())

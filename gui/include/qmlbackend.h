@@ -113,11 +113,19 @@ public:
         ConnectFailedConsoleUnreachable,
     };
     Q_ENUM(PsnConnectState);
-    QmlBackend(Settings *settings, QmlMainWindow *window);
+    QmlBackend(Settings *settings, QmlMainWindow *window, bool managed = false);
     ~QmlBackend();
     void attachWindow(QmlMainWindow *main_window);
     void startObsConnection();
-    void pauseObsDiscovery(bool paused) { obs_paused = paused; if (!paused) tryLastPS5(); }
+    void pauseObsDiscovery(bool paused)
+    {
+        obs_paused = paused;
+        if (!paused && !obs_timer.isActive() && (obs_retry.phase == ObsRetry::Phase::Backoff
+                || obs_retry.phase == ObsRetry::Phase::Discovering))
+            obs_timer.start(0);
+        if (!paused)
+            tryLastPS5();
+    }
     void cancelObsConnection();
     bool connectedPS5() const;
 
@@ -227,6 +235,7 @@ public:
 
 signals:
     void sessionChanged(StreamSession *session);
+    void sessionEnded();
     void psnConnect(StreamSession *session, const QString &duid, const bool &ps5);
     void showPsnView();
     void connectStateChanged();
@@ -303,6 +312,8 @@ private:
     QmlSettings *settings_qml = {};
     QmlMainWindow *window = {};
     const bool tray_mode;
+    const bool obs_managed;
+    bool psn_deferred = false;
     StreamSession *session = {};
     QThread *frame_thread = {};
     QObject *frame_context = nullptr;
