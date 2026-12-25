@@ -79,8 +79,16 @@ class MenuApi final : public QObject {
             return reply(s,"OFFLINE");
         }
         if(owner && owner != s) return reply(s,"BUSY");
+        static const QHash<QByteArray,uint32_t> keys{
+            {"up",CHIAKI_CONTROLLER_BUTTON_DPAD_UP},{"down",CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN},
+            {"left",CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT},{"right",CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT},
+            {"cross",CHIAKI_CONTROLLER_BUTTON_CROSS},{"circle",CHIAKI_CONTROLLER_BUTTON_MOON},
+            {"square",CHIAKI_CONTROLLER_BUTTON_BOX},{"triangle",CHIAKI_CONTROLLER_BUTTON_PYRAMID},
+            {"l1",CHIAKI_CONTROLLER_BUTTON_L1},{"r1",CHIAKI_CONTROLLER_BUTTON_R1},
+            {"options",CHIAKI_CONTROLLER_BUTTON_OPTIONS}
+        };
         if(a[0] == "drive") {
-            if(a.size() != 5) return invalid(s);
+            if(a.size() != 5 && a.size() != 6) return invalid(s);
             int values[4];
             for(int i = 0; i < 4; ++i) {
                 bool ok = false;
@@ -90,10 +98,16 @@ class MenuApi final : public QObject {
             const auto [steer, throttle, brake, lease] = values;
             if(steer < -32768 || steer > 32767 || throttle < 0 || throttle > 255 ||
                brake < 0 || brake > 255 || lease < 50 || lease > 500) return invalid(s);
+            uint32_t btn_mask = 0;
+            if(a.size() == 6) {
+                if(!keys.contains(a[5]) || a[5] == "options") return invalid(s);
+                btn_mask = keys.value(a[5]);
+            }
             auto state = neutral();
             state.left_x = steer;
             state.r2_state = throttle;
             state.l2_state = brake;
+            state.buttons = btn_mask;
             owner = s;
             driving = held = true;
             tick.start(lease);
@@ -101,14 +115,6 @@ class MenuApi final : public QObject {
             if(owner == s) s->write("OK\n");
             return;
         }
-        static const QHash<QByteArray,uint32_t> keys{
-            {"up",CHIAKI_CONTROLLER_BUTTON_DPAD_UP},{"down",CHIAKI_CONTROLLER_BUTTON_DPAD_DOWN},
-            {"left",CHIAKI_CONTROLLER_BUTTON_DPAD_LEFT},{"right",CHIAKI_CONTROLLER_BUTTON_DPAD_RIGHT},
-            {"cross",CHIAKI_CONTROLLER_BUTTON_CROSS},{"circle",CHIAKI_CONTROLLER_BUTTON_MOON},
-            {"square",CHIAKI_CONTROLLER_BUTTON_BOX},{"triangle",CHIAKI_CONTROLLER_BUTTON_PYRAMID},
-            {"l1",CHIAKI_CONTROLLER_BUTTON_L1},{"r1",CHIAKI_CONTROLLER_BUTTON_R1},
-            {"options",CHIAKI_CONTROLLER_BUTTON_OPTIONS}
-        };
         if(a.size()!=4 || a[0]!="press" || !keys.contains(a[1])) return reply(s,"INVALID");
         int ms=a[2].toInt(), n=a[3].toInt();
         if(ms<60 || ms>1500 || n<1 || n>50 || (ms+95)*n>12000 ||
